@@ -1,6 +1,7 @@
 import { demoDeals, demoStageNames } from "./demo-data";
 import { PipelineError } from "./errors";
-import type { PipelineId, RawDeal } from "./types";
+import { clearRuntimeState } from "./runtime-state";
+import type { ChecklistItem, PipelineId, RawDeal } from "./types";
 
 type Store = Record<PipelineId, RawDeal[]>;
 
@@ -20,7 +21,10 @@ function store(): Store {
 }
 
 export function getDemoDeals(pipeline: PipelineId): RawDeal[] {
-  return store()[pipeline].map((deal) => ({ ...deal }));
+  return store()[pipeline].map((deal) => ({
+    ...deal,
+    checklist: deal.checklist?.map((item) => ({ ...item })) ?? null,
+  }));
 }
 
 export function moveDemoDeal(pipeline: PipelineId, id: string, stage: string): void {
@@ -34,6 +38,31 @@ export function moveDemoDeal(pipeline: PipelineId, id: string, stage: string): v
   deal.editedAt = new Date().toISOString();
 }
 
+export function updateDemoChecklist(pipeline: PipelineId, id: string, items: ChecklistItem[]): void {
+  const deal = store()[pipeline].find((item) => item.id === id);
+  if (!deal) throw new PipelineError("That sample card is not on this board.", 404);
+  deal.checklist = items.map((item) => ({ ...item }));
+}
+
+export function setDemoPortalToken(pipeline: PipelineId, id: string, token: string): void {
+  const deal = store()[pipeline].find((item) => item.id === id);
+  if (!deal) throw new PipelineError("That sample card is not on this board.", 404);
+  deal.portalToken = token;
+}
+
+export function findDemoDeal(pipeline: PipelineId, id: string): RawDeal | undefined {
+  return getDemoDeals(pipeline).find((deal) => deal.id === id);
+}
+
+export function findDemoByToken(token: string): { pipeline: PipelineId; deal: RawDeal } | null {
+  for (const pipeline of ["buyer", "seller", "pm"] as PipelineId[]) {
+    const deal = getDemoDeals(pipeline).find((item) => item.portalToken === token);
+    if (deal) return { pipeline, deal };
+  }
+  return null;
+}
+
 export function resetDemoStore(): void {
   globalStore.__srgDemo = fresh();
+  clearRuntimeState();
 }

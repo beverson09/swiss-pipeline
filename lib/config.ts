@@ -61,6 +61,9 @@ export type DealPropertyNames = {
   listDate: string;
   gci: string;
   next: string;
+  lastContact: string;
+  checklist: string;
+  portalToken: string;
   buyerTypes: string[];
   sellerTypes: string[];
 };
@@ -71,9 +74,10 @@ export type PmPropertyNames = {
   fee: string;
   property: string;
   next: string;
-  units: string;
-  source: string;
-};
+    units: string;
+    source: string;
+    portalToken: string;
+  };
 
 export function dealPropertyNames(env: Record<string, string | undefined> = process.env): DealPropertyNames {
   return {
@@ -89,6 +93,9 @@ export function dealPropertyNames(env: Record<string, string | undefined> = proc
     listDate: setting(env, "LIST_DATE_PROP", "List Date"),
     gci: setting(env, "GCI_PROP", "Est. GCI"),
     next: setting(env, "NEXT_STEP_PROP", "Next Step"),
+    lastContact: setting(env, "LAST_CONTACT_PROP", "Last Contact"),
+    checklist: setting(env, "CHECKLIST_PROP", "Closing Checklist"),
+    portalToken: setting(env, "PORTAL_TOKEN_PROP", "Portal Token"),
     buyerTypes: listSetting(env, "BUYER_DEAL_TYPES", ["Buyer", "Dual / Both Sides"]),
     sellerTypes: listSetting(env, "SELLER_DEAL_TYPES", ["Seller (Listing)", "Dual / Both Sides"]),
   };
@@ -103,6 +110,7 @@ export function pmPropertyNames(env: Record<string, string | undefined> = proces
     next: setting(env, "PM_NEXT_STEP_PROP", "Next Step"),
     units: setting(env, "PM_UNITS_PROP", "Units"),
     source: setting(env, "PM_SOURCE_PROP", "Source"),
+    portalToken: setting(env, "PORTAL_TOKEN_PROP", "Portal Token"),
   };
 }
 

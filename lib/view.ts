@@ -1,8 +1,10 @@
 import { agingFor, daysSince } from "./aging";
+import { needsAttention, quietDays } from "./attention";
+import { checklistSummary, overdueItems } from "./checklist";
 import { formatDate } from "./dates";
 import { sumNumbers } from "./money";
 import { assignStages, isTerminalStage, normalizeStage } from "./phases";
-import type { PipelineBundle, PipelineView, RawDeal, ViewCard, ViewPhase } from "./types";
+import type { PipelineBundle, PipelineId, PipelineView, RawDeal, ViewCard, ViewPhase } from "./types";
 
 const AGING_RANK = { red: 0, amber: 1, fresh: 2, terminal: 3 } as const;
 
@@ -71,7 +73,8 @@ export function buildView(bundle: PipelineBundle, now = Date.now()): PipelineVie
     });
   }
 
-  const cards: ViewCard[] = bundle.deals.map((deal) => toCard(deal, phaseOfStage, now));
+  const threshold = bundle.attentionDays ?? 14;
+  const cards: ViewCard[] = bundle.deals.map((deal) => toCard(deal, bundle.pipeline, phaseOfStage, now, threshold));
 
   for (const card of cards) {
     const phase = phases.find((item) => item.id === card.phaseId);
@@ -125,10 +128,17 @@ export function buildView(bundle: PipelineBundle, now = Date.now()): PipelineVie
   };
 }
 
-function toCard(deal: RawDeal, phaseOfStage: Map<string, string>, now: number): ViewCard {
+function toCard(
+  deal: RawDeal,
+  pipeline: PipelineId,
+  phaseOfStage: Map<string, string>,
+  now: number,
+  threshold: number,
+): ViewCard {
   const stage = deal.stage.trim();
   const phaseId = stage ? (phaseOfStage.get(normalizeStage(stage)) ?? "other") : "unstaged";
   const days = daysSince(deal.editedAt, now);
+  const idle = quietDays(deal.editedAt, deal.lastContactAt, now);
   return {
     id: deal.id,
     name: deal.name,
@@ -146,6 +156,10 @@ function toCard(deal: RawDeal, phaseOfStage: Map<string, string>, now: number): 
     dealType: deal.dealType,
     notionUrl: deal.notionUrl,
     dual: /dual/i.test(deal.dealType ?? ""),
+    quietDays: idle,
+    needsAttention: needsAttention(stage, deal.editedAt, deal.lastContactAt, now, threshold),
+    checklistOverdue: overdueItems(deal.checklist, now).length,
+    nextChecklist: checklistSummary(pipeline, deal.checklist, now),
   };
 }
 

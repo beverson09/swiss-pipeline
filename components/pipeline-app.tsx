@@ -1,11 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AttentionPanel } from "@/components/attention-panel";
+import { ChecklistEditor } from "@/components/checklist-editor";
 import { FunnelChart } from "@/components/funnel-chart";
 import { KanbanBoard } from "@/components/kanban-board";
 import { LogoSlot } from "@/components/logo-slot";
 import { LoginScreen } from "@/components/login-screen";
+import { SectionNav } from "@/components/section-nav";
 import { Button } from "@/components/ui/button";
+import { emptyChecklist } from "@/lib/checklist";
+import type { ChecklistItem } from "@/lib/types";
 import { formatClock } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { buildView } from "@/lib/view";
@@ -33,6 +38,7 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [note, setNote] = useState<string>();
 
   const loadPipeline = useCallback(async (pipeline: PipelineId) => {
     setLoading(true);
@@ -61,6 +67,11 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
           return;
         }
         if (payload.state === "ready" && payload.mode) {
+          const params = new URLSearchParams(window.location.search);
+          const requested = params.get("tab");
+          if (requested === "buyer" || requested === "seller" || requested === "pm") setTab(requested);
+          const deal = params.get("deal");
+          if (deal) setSelectedId(deal);
           setLoading(true);
           setSession({ state: "ready", mode: payload.mode });
           return;
@@ -92,6 +103,46 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
   const bundle = bundles[tab];
   const view = useMemo(() => (bundle ? buildView(bundle) : null), [bundle]);
   const selected = view?.cards.find((card) => card.id === selectedId) ?? null;
+  const selectedDeal = bundle?.deals.find((deal) => deal.id === selectedId) ?? null;
+  const overdueCount = view?.cards.reduce((sum, card) => sum + card.checklistOverdue, 0) ?? 0;
+
+  const openDeal = useCallback((id: string) => {
+    setSelectedId(id);
+    window.setTimeout(() => {
+      document.getElementById(`deal-${id}`)?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    }, 0);
+  }, []);
+
+  const saveChecklist = useCallback(
+    async (items: ChecklistItem[]) => {
+      if (!selectedId || saving) return;
+      setSaving(true);
+      setNote(undefined);
+      try {
+        const result = await requestJson<{ checklist: ChecklistItem[]; persisted: boolean; warning?: string }>("/api/checklist", {
+          method: "POST",
+          body: JSON.stringify({ pipeline: tab, pageId: selectedId, items }),
+        });
+        setBundles((current) => {
+          const existing = current[tab];
+          if (!existing) return current;
+          return {
+            ...current,
+            [tab]: {
+              ...existing,
+              deals: existing.deals.map((deal) => (deal.id === selectedId ? { ...deal, checklist: result.checklist } : deal)),
+            },
+          };
+        });
+        if (result.warning) setNote(result.warning);
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "The checklist was not saved.");
+      } finally {
+        setSaving(false);
+      }
+    },
+    [saving, selectedId, tab],
+  );
 
   const move = useCallback(
     async (pageId: string, stage: string) => {
@@ -171,7 +222,7 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
   }
 
   return (
-    <div className={`min-h-dvh bg-[#F4F0E6] ${selected ? "pb-36" : ""}`}>
+    <div className={`min-h-dvh bg-[#F4F0E6] ${selected ? (tab === "pm" ? "pb-40" : "pb-[34rem]") : ""}`}>
       <header className="border-b-4 border-[#C9A227] bg-[#0B2545] text-white">
         <div className="flex flex-col gap-4 px-4 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-3">
@@ -210,6 +261,10 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
                 </button>
               );
             })}
+            <SectionNav current="pipeline" />
+            {view && tab !== "pm" && overdueCount > 0 ? (
+              <span className="rounded-full bg-[#C2413B] px-2 py-1 text-xs font-semibold">Overdue {overdueCount}</span>
+            ) : null}
             <Button
               type="button"
               variant="header"
@@ -261,6 +316,8 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
                 Est. GCI on open deals <span className="font-semibold text-[#0B2545]">{formatMoney(view.stats.gci, "price")}</span>
               </p>
             ) : null}
+            {note ? <p className="rounded-xl bg-[#FFF8E8] px-3 py-2 text-sm text-[#0B2545]">{note}</p> : null}
+            <AttentionPanel cards={view.cards} threshold={view.attentionDays ?? 14} onOpen={openDeal} />
             {view.warnings.map((warning) => (
               <p key={warning} className="rounded-xl bg-white px-3 py-2 text-sm text-[#0B2545]/75">
                 {warning}
@@ -317,7 +374,18 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
       </main>
 
       {selected && view ? (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t-4 border-[#C9A227] bg-[#0B2545] px-4 py-3 text-white">
+        <div className="fixed inset-x-0 bottom-0 z-30 max-h-[70vh] overflow-y-auto border-t-4 border-[#C9A227] bg-[#0B2545] px-4 py-3 text-white">
+          {tab !== "pm" && selectedDeal ? (
+            <div className="mx-auto mb-3 max-w-[1400px]">
+              <ChecklistEditor
+                pipeline={tab}
+                items={selectedDeal.checklist ?? emptyChecklist()}
+                persisted={bundle?.checklistPersisted !== false}
+                saving={saving}
+                onChange={(items) => void saveChecklist(items)}
+              />
+            </div>
+          ) : null}
           <form
             className="mx-auto flex max-w-[1400px] flex-col gap-3 md:flex-row md:items-center md:justify-between"
             onSubmit={(event) => {
@@ -358,6 +426,32 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
               <Button type="submit" variant="gold" size="sm" disabled={saving}>
                 Move
               </Button>
+              {tab !== "pm" ? (
+                <Button
+                  type="button"
+                  variant="header"
+                  size="sm"
+                  onClick={async () => {
+                    try {
+                      const result = await requestJson<{ url: string; warning?: string }>("/api/portal", {
+                        method: "POST",
+                        body: JSON.stringify({ pipeline: tab, pageId: selected.id }),
+                      });
+                      if (result.warning) setNote(result.warning);
+                      try {
+                        await navigator.clipboard.writeText(result.url);
+                        setNote(result.warning ? `${result.warning} Link copied.` : "Client link copied.");
+                      } catch {
+                        setNote(result.url);
+                      }
+                    } catch (caught) {
+                      setError(caught instanceof Error ? caught.message : "The client link was not created.");
+                    }
+                  }}
+                >
+                  Client link
+                </Button>
+              ) : null}
               {selected.notionUrl ? (
                 <a
                   className="rounded-full border border-white/30 px-3 py-1.5 text-xs font-semibold"

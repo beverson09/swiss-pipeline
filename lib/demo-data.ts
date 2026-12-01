@@ -1,5 +1,6 @@
+import { shiftDay, calendarDay } from "./calendar";
 import { DEMO_STAGES } from "./phases";
-import type { PipelineId, RawDeal } from "./types";
+import type { ChecklistItem, PipelineId, RawDeal } from "./types";
 
 type Seed = {
   id: string;
@@ -15,6 +16,10 @@ type Seed = {
   closingIn?: number;
   listedDaysAgo?: number;
   gci?: number | null;
+  units?: number;
+  contactDays?: number;
+  bookedIn?: number;
+  checklist?: ChecklistItem[];
 };
 
 function isoDate(offsetDays: number, now: number): string {
@@ -44,6 +49,15 @@ function toDeal(seed: Seed, now: number, kind: "price" | "fee"): RawDeal {
     dealType: seed.dealType ?? null,
     notionUrl: null,
     editedAt: new Date(now - seed.days * 86_400_000).toISOString(),
+    lastContactAt:
+      seed.contactDays === undefined ? null : new Date(now - seed.contactDays * 86_400_000).toISOString(),
+    units: seed.units ?? null,
+    checklist: seed.checklist?.map((item) => ({
+      ...item,
+      due: item.due === null ? null : shiftDay(calendarDay(now), Number(item.due)),
+    })),
+    portalToken: null,
+    bookedOn: seed.bookedIn === undefined ? null : isoDate(seed.bookedIn, now),
   };
 }
 
@@ -61,8 +75,27 @@ const BUYERS: Seed[] = [
   { id: "b11", name: "André Moreau", stage: "7. Active Search", value: 450000, days: 11, detail: "Triplex · German Village edge", property: "German Village edge", nextStep: "Tour Saturday", dealType: "Dual / Both Sides", probability: 45 },
   { id: "b12", name: "Lily Chen", stage: "7. Active Search", value: 340000, days: 27, detail: "Duplex · Old North", property: "Old North duplex", nextStep: "Refresh buy box", probability: 30 },
   { id: "b13", name: "Paolo Rossi", stage: "8. Offer Submitted", value: 480000, days: 1, detail: "Fourplex · Westgate", property: "Westgate fourplex", nextStep: "Offer expires Wednesday", probability: 70 },
-  { id: "b14", name: "Nora Haddad", stage: "10. Inspection / Due Diligence", value: 235000, days: 4, detail: "Duplex · Linden", property: "Linden duplex", nextStep: "Inspection response Friday", closingIn: 18, probability: 80 },
-  { id: "b15", name: "Erik Larsen", stage: "13. Closed", value: 330000, days: 3, detail: "Triplex · Hilltop", property: "Hilltop triplex", nextStep: "Intro to property management", probability: 100 },
+  {
+    id: "b14",
+    name: "Nora Haddad",
+    stage: "10. Inspection / Due Diligence",
+    value: 235000,
+    days: 4,
+    detail: "Duplex · Linden",
+    property: "Linden duplex",
+    nextStep: "Inspection response Friday",
+    closingIn: 18,
+    probability: 80,
+    checklist: [
+      { id: "inspection", due: "-1", done: false },
+      { id: "appraisal", due: "5", done: false },
+      { id: "financing", due: "12", done: false },
+      { id: "title", due: null, done: false },
+      { id: "walkthrough", due: "16", done: false },
+      { id: "closing", due: "18", done: false },
+    ],
+  },
+  { id: "b15", name: "Erik Larsen", stage: "13. Closed", value: 330000, days: 3, detail: "Triplex · Hilltop", property: "Hilltop triplex", nextStep: "Intro to property management", probability: 100, closingIn: 0, bookedIn: 0 },
 ];
 
 const SELLERS: Seed[] = [
@@ -73,22 +106,40 @@ const SELLERS: Seed[] = [
   { id: "s5", name: "Rachel Stone", stage: "6. Listing Presentation", value: 420000, days: 1, detail: "Duplex · Clintonville", property: "Clintonville duplex", nextStep: "Present Tuesday" },
   { id: "s6", name: "Ben Okafor", stage: "8. Listing Prep", value: 289000, days: 9, detail: "Duplex · South Side", property: "South Side duplex", nextStep: "Photos Friday" },
   { id: "s7", name: "Claire Fontaine", stage: "10b. Showings / Feedback", value: 699000, days: 23, detail: "Fourplex · Italian Village", property: "Italian Village fourplex", nextStep: "Price review", listedDaysAgo: 23 },
-  { id: "s8", name: "Henry Walsh", stage: "12. Under Contract", value: 245000, days: 5, detail: "SFR · Reynoldsburg", property: "Reynoldsburg SFR", nextStep: "Appraisal ordered", closingIn: 21 },
+  {
+    id: "s8",
+    name: "Henry Walsh",
+    stage: "12. Under Contract",
+    value: 245000,
+    days: 5,
+    detail: "SFR · Reynoldsburg",
+    property: "Reynoldsburg SFR",
+    nextStep: "Appraisal ordered",
+    closingIn: 21,
+    checklist: [
+      { id: "inspection", due: "-10", done: true },
+      { id: "appraisal", due: "2", done: false },
+      { id: "financing", due: "3", done: false },
+      { id: "title", due: "-2", done: true },
+      { id: "walkthrough", due: "18", done: false },
+      { id: "closing", due: "21", done: false },
+    ],
+  },
   { id: "s9", name: "Iris Moreno", stage: "16. Closed", value: 215000, days: 10, detail: "Duplex · Hilltop", property: "Hilltop duplex", nextStep: "Ask for a review" },
 ];
 
 const REFERRALS: Seed[] = [
-  { id: "p1", name: "Dana Reyes", stage: "Discovered", value: 500, days: 4, detail: "Duplex · 2 units · Facebook group", property: "Hilltop duplex", nextStep: "Vet the referral" },
-  { id: "p2", name: "Chris Holt", stage: "Discovered", value: 200, days: 1, detail: "SFR · 1 unit · BiggerPockets", property: "Whitehall SFR", nextStep: "Find contact info" },
-  { id: "p3", name: "Monica Vega", stage: "Vetting", value: 1000, days: 3, detail: "Fourplex · 4 units · Referral", property: "Westgate fourplex", nextStep: "Vetting call" },
-  { id: "p4", name: "Ian Fischer", stage: "Vetted - Qualified", value: 750, days: 2, detail: "Triplex · 3 units · Meetup", property: "Franklinton triplex", nextStep: "Send intro email" },
-  { id: "p5", name: "Tara Quinn", stage: "Intro Sent to BDM", value: 1800, days: 5, detail: "Small multi · 6 units · LinkedIn", property: "Linden six-unit", nextStep: "Book a walkthrough" },
-  { id: "p6", name: "Leo Martins", stage: "BDM in Discussion", value: 500, days: 16, detail: "Duplex · 2 units · Facebook", property: "South Side duplex", nextStep: "Proposal follow-up" },
-  { id: "p7", name: "Uma Shah", stage: "PMA Signed", value: 1000, days: 6, detail: "Fourplex · 4 units · Reddit", property: "Old North fourplex", nextStep: "Await onboarding" },
-  { id: "p8", name: "Erik Larsen", stage: "Onboarded", value: 750, days: 12, detail: "Triplex · 3 units · Past buyer", property: "Hilltop triplex", nextStep: "Fee due within 30 days" },
-  { id: "p9", name: "Helen Park", stage: "Fee Paid", value: 750, days: 9, detail: "Triplex · 3 units · Past client", property: "Merion Village triplex", nextStep: "Thank-you note" },
-  { id: "p10", name: "Riley Cho", stage: "Not a Fit", value: null, days: 30, detail: "Out of area · 8 units", property: "Out of area", nextStep: "Leave closed" },
-  { id: "p11", name: "Noah Blake", stage: "Lost", value: 200, days: 40, detail: "SFR · 1 unit · No response", property: "Linden SFR", nextStep: "Closed out" },
+  { id: "p1", name: "Dana Reyes", stage: "Discovered", value: 500, days: 4, units: 2, detail: "Duplex · 2 units · Facebook group", property: "Hilltop duplex", nextStep: "Vet the referral" },
+  { id: "p2", name: "Chris Holt", stage: "Discovered", value: 200, days: 1, units: 1, detail: "SFR · 1 unit · BiggerPockets", property: "Whitehall SFR", nextStep: "Find contact info" },
+  { id: "p3", name: "Monica Vega", stage: "Vetting", value: 1000, days: 3, units: 4, detail: "Fourplex · 4 units · Referral", property: "Westgate fourplex", nextStep: "Vetting call" },
+  { id: "p4", name: "Ian Fischer", stage: "Vetted - Qualified", value: 750, days: 2, units: 3, detail: "Triplex · 3 units · Meetup", property: "Franklinton triplex", nextStep: "Send intro email" },
+  { id: "p5", name: "Tara Quinn", stage: "Intro Sent to BDM", value: 1800, days: 5, units: 6, detail: "Small multi · 6 units · LinkedIn", property: "Linden six-unit", nextStep: "Book a walkthrough" },
+  { id: "p6", name: "Leo Martins", stage: "BDM in Discussion", value: 500, days: 16, units: 2, detail: "Duplex · 2 units · Facebook", property: "South Side duplex", nextStep: "Proposal follow-up" },
+  { id: "p7", name: "Uma Shah", stage: "PMA Signed", value: 1000, days: 6, units: 4, detail: "Fourplex · 4 units · Reddit", property: "Old North fourplex", nextStep: "Await onboarding" },
+  { id: "p8", name: "Erik Larsen", stage: "Onboarded", value: 750, days: 12, units: 3, detail: "Triplex · 3 units · Past buyer", property: "Hilltop triplex", nextStep: "Fee due within 30 days" },
+  { id: "p9", name: "Helen Park", stage: "Fee Paid", value: 750, days: 9, units: 3, bookedIn: 0, detail: "Triplex · 3 units · Past client", property: "Merion Village triplex", nextStep: "Thank-you note" },
+  { id: "p10", name: "Riley Cho", stage: "Not a Fit", value: null, days: 30, units: 8, detail: "Out of area · 8 units", property: "Out of area", nextStep: "Leave closed" },
+  { id: "p11", name: "Noah Blake", stage: "Lost", value: 200, days: 40, units: 1, detail: "SFR · 1 unit · No response", property: "Linden SFR", nextStep: "Closed out" },
 ];
 
 export function demoDeals(pipeline: PipelineId, now = Date.now()): RawDeal[] {

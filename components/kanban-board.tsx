@@ -194,6 +194,7 @@ function DealCard({
   return (
     <button
       type="button"
+      id={`deal-${card.id}`}
       data-card
       onClick={onSelect}
       onPointerDown={onPointerDown}
@@ -231,6 +232,13 @@ function DealCard({
         {card.aging === "red" ? " · stalled" : ""}
         {card.nextStep ? ` · Next: ${card.nextStep}` : ""}
       </span>
+      {card.nextChecklist ? (
+        <span className={`mt-1 block text-[11px] font-semibold ${card.nextChecklist.overdue ? "text-[#C2413B]" : "text-[#0B2545]/75"}`}>
+          Next due: {card.nextChecklist.label}
+          {card.nextChecklist.dueLabel ? ` · ${card.nextChecklist.dueLabel}` : ""}
+          {card.nextChecklist.overdue ? " · overdue" : ""}
+        </span>
+      ) : null}
       {card.closingLabel || card.listLabel ? (
         <span className="mt-1 block text-[11px] text-[#0B2545]/55">
           {card.closingLabel ? `Close ${card.closingLabel}` : ""}

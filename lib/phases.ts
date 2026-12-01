@@ -209,6 +209,21 @@ export function isTerminalStage(name: string): boolean {
   );
 }
 
+/** A settled buyer or seller closing, not a lost or cancelled file. */
+export function isClosedWon(name: string): boolean {
+  return /\bclosed\b|post-close/i.test(name);
+}
+
+export function isFeePaid(name: string): boolean {
+  return /fee paid/i.test(name);
+}
+
+/** Referrals still being developed, before a management agreement is signed. */
+export function isPmOpportunity(name: string): boolean {
+  if (isTerminalStage(name) || isFeePaid(name)) return false;
+  return !/pma signed|onboarded/i.test(name);
+}
+
 export type AssignedPhase = {
   id: string;
   name: string;

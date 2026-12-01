@@ -10,14 +10,14 @@ export function LoginScreen({
   mode,
   hint,
   error,
-  pending,
+  pending = false,
   onSubmit,
 }: {
   hasLogo: boolean;
   mode: "demo" | "live";
   hint?: string;
   error?: string;
-  pending: boolean;
+  pending?: boolean;
   onSubmit: (password: string) => void;
 }) {
   const [password, setPassword] = useState("");

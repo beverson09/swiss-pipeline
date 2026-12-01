@@ -4,6 +4,20 @@ export type Aging = "fresh" | "amber" | "red" | "terminal";
 
 export type ValueKind = "price" | "fee";
 
+export type ChecklistItemId =
+  | "inspection"
+  | "appraisal"
+  | "financing"
+  | "title"
+  | "walkthrough"
+  | "closing";
+
+export type ChecklistItem = {
+  id: ChecklistItemId;
+  due: string | null;
+  done: boolean;
+};
+
 export type RawDeal = {
   id: string;
   name: string;
@@ -20,6 +34,11 @@ export type RawDeal = {
   dealType: string | null;
   notionUrl: string | null;
   editedAt: string;
+  lastContactAt?: string | null;
+  units?: number | null;
+  checklist?: ChecklistItem[] | null;
+  portalToken?: string | null;
+  bookedOn?: string | null;
 };
 
 export type ViewCard = {
@@ -39,6 +58,10 @@ export type ViewCard = {
   dealType: string | null;
   notionUrl: string | null;
   dual: boolean;
+  quietDays: number;
+  needsAttention: boolean;
+  checklistOverdue: number;
+  nextChecklist: { label: string; dueLabel: string | null; overdue: boolean } | null;
 };
 
 export type ViewStage = {
@@ -78,6 +101,8 @@ export type PipelineBundle = {
   valueKind: ValueKind;
   warnings: string[];
   fetchedAt: string;
+  attentionDays?: number;
+  checklistPersisted?: boolean;
 };
 
 export type PipelineView = PipelineBundle & {

@@ -32,6 +32,8 @@ npm start
 
 Drop a logo file at `public/logo.svg` and redeploy. Until then the header keeps a labeled logo slot.
 
+Each tab lists open deals with no edit or contact for `ATTENTION_DAYS` (default 14), most neglected first. Buyer and seller cards can carry a contract-to-close checklist. In live mode that checklist is stored in a rich text property named `Closing Checklist` when that property exists. Client links are unguessable and read-only. A rich text `Portal Token` property keeps them after a restart. Goals and This week stay inside the app and do not send email.
+
 Phase groups live in `lib/phases.ts`. A stage Notion adds later shows up on its own, in the nearest phase, without a code change. Rename a group in that file when you want a different funnel.
 
 ## Environment variables

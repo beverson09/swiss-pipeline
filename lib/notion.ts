@@ -1,3 +1,5 @@
+import { attentionThreshold } from "./attention";
+import { normalizeChecklist, serializeChecklist } from "./checklist";
 import { getConfig, dealPropertyNames, pmPropertyNames, type DealPropertyNames, type PmPropertyNames } from "./config";
 import { NotionError, PipelineError } from "./errors";
 import {
@@ -11,6 +13,7 @@ import {
   pageTitle,
   parseDeal,
   parseSchema,
+  richTextWrite,
   stageWriteBody,
   type DealFields,
   type NotionFilter,
@@ -18,7 +21,8 @@ import {
   type NotionSchema,
 } from "./notion-map";
 import { mapPool } from "./pool";
-import type { PipelineBundle, PipelineId, RawDeal } from "./types";
+import { rememberChecklist } from "./runtime-state";
+import type { ChecklistItem, PipelineBundle, PipelineId, RawDeal } from "./types";
 
 const SCHEMA_TTL = 5 * 60 * 1000;
 const TITLE_TTL = 10 * 60 * 1000;
@@ -174,6 +178,10 @@ function fieldProps(fields: DealFields): Array<NotionProperty | undefined> {
     fields.listDate,
     fields.next,
     fields.dealType,
+    fields.lastContact,
+    fields.checklist,
+    fields.portalToken,
+    fields.units,
     ...(fields.extras ?? []),
   ];
 }
@@ -237,9 +245,18 @@ async function loadDeals(pipeline: "buyer" | "seller"): Promise<PipelineBundle> 
   const resolved = await titlesFor(relationTargets);
   const deals = dealsFromPages(pages, fields, resolved.titles);
   const warnings = fieldWarnings(names, schema, resolved.failed, resolved.truncated);
+  const checklistProperty = findProperty(schema, names.checklist);
+  const checklistPersisted = checklistProperty?.type === "rich_text";
+  if (!checklistPersisted) {
+    warnings.push(
+      checklistProperty
+        ? `${checklistProperty.name} is a ${checklistProperty.type} field, so checklist edits stay in server memory. A rich text property can store them in Notion.`
+        : `No "${names.checklist}" property, so checklist edits stay in server memory until this host sleeps.`,
+    );
+  }
   const stageNames = stage.options.map((option) => option.name);
 
-  return bundle(pipeline, "price", stage.name, stageNames, deals, warnings);
+  return bundle(pipeline, "price", stage.name, stageNames, deals, warnings, checklistPersisted);
 }
 
 async function loadPm(): Promise<PipelineBundle> {
@@ -268,7 +285,7 @@ async function loadPm(): Promise<PipelineBundle> {
   }
   if (resolved.failed) warnings.push(relationWarning());
   if (resolved.truncated) warnings.push("Some linked records were skipped so the board could finish loading.");
-  return bundle("pm", "fee", stage.name, stage.options.map((option) => option.name), deals, warnings);
+  return bundle("pm", "fee", stage.name, stage.options.map((option) => option.name), deals, warnings, false);
 }
 
 export async function moveLiveDeal(pipeline: PipelineId, pageId: string, stage: string): Promise<void> {
@@ -321,6 +338,9 @@ function dealFields(
     listDate: optional(schema, names.listDate),
     next: optional(schema, names.next),
     dealType,
+    lastContact: optional(schema, names.lastContact),
+    checklist: optional(schema, names.checklist),
+    portalToken: optional(schema, names.portalToken),
   };
 }
 
@@ -334,6 +354,8 @@ function pmFields(schema: NotionSchema, names: PmPropertyNames, stage: NotionPro
     value: optional(schema, names.fee),
     property: optional(schema, names.property),
     next: optional(schema, names.next),
+    units,
+    portalToken: optional(schema, names.portalToken),
     extras: [units, source].filter((field): field is NotionProperty => Boolean(field)),
   };
 }
@@ -367,6 +389,7 @@ function bundle(
   stageNames: string[],
   deals: RawDeal[],
   warnings: string[],
+  checklistPersisted: boolean,
 ): PipelineBundle {
   const names = stageNames.length > 0 ? stageNames : uniqueStages(deals);
   if (stageNames.length === 0) {
@@ -384,7 +407,95 @@ function bundle(
     valueKind,
     warnings,
     fetchedAt: new Date().toISOString(),
+    attentionDays: attentionThreshold(),
+    checklistPersisted,
   };
+}
+
+export async function saveLiveChecklist(
+  pageId: string,
+  items: ChecklistItem[],
+): Promise<{ persisted: boolean; warning?: string }> {
+  const names = dealPropertyNames();
+  const property = await writableRichText(requireLive().dealId, names.checklist);
+  const normalized = normalizeChecklist(items);
+  if (!property) {
+    rememberChecklist(pageId, normalized);
+    return {
+      persisted: false,
+      warning: `Add a rich text property named "${names.checklist}" to keep this checklist in Notion. This copy stays in server memory.`,
+    };
+  }
+  await patchRichText(pageId, property.name, serializeChecklist(normalized));
+  return { persisted: true };
+}
+
+export async function saveLivePortalToken(
+  pipeline: PipelineId,
+  pageId: string,
+  token: string,
+): Promise<{ persisted: boolean; warning?: string }> {
+  const config = requireLive();
+  const dataSourceId = pipeline === "pm" ? config.pmId : config.dealId;
+  const propertyName = pipeline === "pm" ? pmPropertyNames().portalToken : dealPropertyNames().portalToken;
+  const property = await writableRichText(dataSourceId, propertyName);
+  if (!property) {
+    return {
+      persisted: false,
+      warning: `Add a rich text property named "${propertyName}" to keep client links after this host sleeps.`,
+    };
+  }
+  await patchRichText(pageId, property.name, token);
+  return { persisted: true };
+}
+
+export async function findLiveDealByToken(token: string): Promise<{ pipeline: PipelineId; deal: RawDeal } | null> {
+  const config = requireLive();
+  const searches: Array<{ pipeline: PipelineId; dataSourceId: string }> = [];
+  if (config.dealId) {
+    searches.push({ pipeline: "buyer", dataSourceId: config.dealId }, { pipeline: "seller", dataSourceId: config.dealId });
+  }
+  if (config.pmId) searches.push({ pipeline: "pm", dataSourceId: config.pmId });
+  for (const search of searches) {
+    const schema = await getSchema(search.dataSourceId);
+    const propertyName = search.pipeline === "pm" ? pmPropertyNames().portalToken : dealPropertyNames().portalToken;
+    const property = findProperty(schema, propertyName);
+    if (!property || property.type !== "rich_text") continue;
+    const filter: NotionFilter = { property: property.name, rich_text: { equals: token } };
+    const fields = fieldsFor(schema, search.pipeline);
+    if (!fields) continue;
+    const pages = await queryAll(search.dataSourceId, filter, propertyList(...fieldProps(fields)));
+    const deal = dealsFromPages(pages, fields, new Map()).find((item) => item.portalToken === token);
+    if (deal) return { pipeline: search.pipeline, deal };
+  }
+  return null;
+}
+
+function fieldsFor(schema: NotionSchema, pipeline: PipelineId): DealFields | null {
+  if (pipeline === "pm") {
+    const names = pmPropertyNames();
+    const stage = findProperty(schema, names.stage);
+    return stage ? pmFields(schema, names, stage) : null;
+  }
+  const names = dealPropertyNames();
+  const stage = findProperty(schema, pipeline === "buyer" ? names.buyerStage : names.sellerStage);
+  const dealType = findProperty(schema, names.dealType);
+  return stage && dealType ? dealFields(schema, names, stage, dealType) : null;
+}
+
+async function writableRichText(dataSourceId: string | undefined, propertyName: string): Promise<NotionProperty | null> {
+  if (!dataSourceId) return null;
+  const schema = await getSchema(dataSourceId);
+  const property = findProperty(schema, propertyName);
+  if (!property || property.type !== "rich_text") return null;
+  return property;
+}
+
+async function patchRichText(pageId: string, propertyName: string, content: string): Promise<void> {
+  await notionFetch(`/pages/${encodeURIComponent(pageId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ properties: richTextWrite(propertyName, content) }),
+  });
 }
 
 function uniqueStages(deals: RawDeal[]): string[] {

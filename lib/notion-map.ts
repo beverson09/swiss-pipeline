@@ -1,3 +1,4 @@
+import { parseChecklist } from "./checklist";
 import type { RawDeal } from "./types";
 
 export type NotionOption = { id: string; name: string };
@@ -188,6 +189,10 @@ export type DealFields = {
   listDate?: NotionProperty;
   next?: NotionProperty;
   dealType?: NotionProperty;
+  lastContact?: NotionProperty;
+  checklist?: NotionProperty;
+  portalToken?: NotionProperty;
+  units?: NotionProperty;
   extras?: NotionProperty[];
 };
 
@@ -233,6 +238,18 @@ export function parseDeal(
     dealType: readField(fields.dealType) || null,
     notionUrl: typeof page.url === "string" ? page.url : null,
     editedAt: typeof page.last_edited_time === "string" ? page.last_edited_time : new Date(0).toISOString(),
+    lastContactAt: fields.lastContact ? readDate(props[fields.lastContact.name]) : null,
+    units: fields.units ? readNumber(props[fields.units.name]) : null,
+    checklist: fields.checklist ? parseChecklist(readText(props[fields.checklist.name])) : null,
+    portalToken: fields.portalToken ? readText(props[fields.portalToken.name]) || null : null,
+  };
+}
+
+export function richTextWrite(propertyName: string, content: string): Record<string, unknown> {
+  return {
+    [propertyName]: {
+      rich_text: [{ type: "text", text: { content: content.slice(0, 1900) } }],
+    },
   };
 }
 
