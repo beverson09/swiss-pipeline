@@ -1,0 +1,400 @@
+import { getConfig, dealPropertyNames, pmPropertyNames, type DealPropertyNames, type PmPropertyNames } from "./config";
+import { NotionError, PipelineError } from "./errors";
+import {
+  anyOfFilter,
+  collectRelationIds,
+  findProperty,
+  findTitle,
+  isRecord,
+  normalizeDataSourceId,
+  pageParentDataSourceId,
+  pageTitle,
+  parseDeal,
+  parseSchema,
+  stageWriteBody,
+  type DealFields,
+  type NotionFilter,
+  type NotionProperty,
+  type NotionSchema,
+} from "./notion-map";
+import { mapPool } from "./pool";
+import type { PipelineBundle, PipelineId, RawDeal } from "./types";
+
+const SCHEMA_TTL = 5 * 60 * 1000;
+const TITLE_TTL = 10 * 60 * 1000;
+
+const schemaCache = new Map<string, { at: number; schema: NotionSchema }>();
+const titleCache = new Map<string, { at: number; title: string | null }>();
+
+type LiveConfig = Extract<ReturnType<typeof getConfig>, { kind: "live" }>;
+
+function requireLive(): LiveConfig {
+  const config = getConfig();
+  if (config.kind !== "live") {
+    throw new PipelineError("Notion is not configured.", 500);
+  }
+  return config;
+}
+
+async function notionFetch(path: string, init?: RequestInit): Promise<unknown> {
+  const config = requireLive();
+  let response: Response;
+  try {
+    response = await fetch(`https://api.notion.com/v1${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        "Notion-Version": config.notionVersion,
+        "Content-Type": "application/json",
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(25_000),
+    });
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === "TimeoutError";
+    throw new PipelineError(
+      timedOut ? "Notion took too long to answer. Reload the board in a moment." : "The app could not reach Notion.",
+      502,
+    );
+  }
+  if (!response.ok) {
+    throw new NotionError(response.status, await response.text());
+  }
+  return response.json() as Promise<unknown>;
+}
+
+async function getSchema(dataSourceId: string): Promise<NotionSchema> {
+  const id = normalizeDataSourceId(dataSourceId);
+  const cached = schemaCache.get(id);
+  if (cached && Date.now() - cached.at < SCHEMA_TTL) return cached.schema;
+  const payload = await notionFetch(`/data_sources/${encodeURIComponent(id)}`);
+  const schema = parseSchema(payload);
+  schemaCache.set(id, { at: Date.now(), schema });
+  return schema;
+}
+
+async function queryAll(
+  dataSourceId: string,
+  filter: NotionFilter | null,
+  propertyNames: string[],
+): Promise<unknown[]> {
+  try {
+    return await queryPages(dataSourceId, filter, propertyNames);
+  } catch (error) {
+    if (error instanceof NotionError && error.status === 400 && propertyNames.length > 0) {
+      return queryPages(dataSourceId, filter, []);
+    }
+    throw error;
+  }
+}
+
+async function queryPages(
+  dataSourceId: string,
+  filter: NotionFilter | null,
+  propertyNames: string[],
+): Promise<unknown[]> {
+  const pages: unknown[] = [];
+  let cursor: string | undefined;
+  const params = new URLSearchParams();
+  for (const name of propertyNames) params.append("filter_properties", name);
+  const query = params.toString();
+  const id = normalizeDataSourceId(dataSourceId);
+
+  do {
+    const body: Record<string, unknown> = { page_size: 100 };
+    if (filter) body.filter = filter;
+    if (cursor) body.start_cursor = cursor;
+    const payload = await notionFetch(
+      `/data_sources/${encodeURIComponent(id)}/query${query ? `?${query}` : ""}`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+    if (!isRecord(payload) || !Array.isArray(payload.results)) {
+      throw new PipelineError("Notion returned a query the app could not read.", 502);
+    }
+    pages.push(...payload.results);
+    cursor =
+      payload.has_more === true && typeof payload.next_cursor === "string" ? payload.next_cursor : undefined;
+  } while (cursor && pages.length < 2000);
+
+  return pages;
+}
+
+async function titlesFor(ids: string[]): Promise<{ titles: Map<string, string>; failed: boolean; truncated: boolean }> {
+  const unique = [...new Set(ids)].slice(0, 80);
+  const titles = new Map<string, string>();
+  const missing: string[] = [];
+  const now = Date.now();
+  for (const id of unique) {
+    const cached = titleCache.get(id);
+    if (cached && now - cached.at < TITLE_TTL) {
+      if (cached.title) titles.set(id, cached.title);
+      continue;
+    }
+    missing.push(id);
+  }
+  let failed = false;
+  await mapPool(missing, 4, async (id) => {
+    try {
+      const page = await notionFetch(`/pages/${encodeURIComponent(id)}`);
+      const title = pageTitle(page);
+      titleCache.set(id, { at: Date.now(), title });
+      if (title) titles.set(id, title);
+    } catch {
+      failed = true;
+      titleCache.set(id, { at: Date.now(), title: null });
+    }
+  });
+  return { titles, failed, truncated: ids.length > unique.length };
+}
+
+function optional(schema: NotionSchema, name: string | undefined): NotionProperty | undefined {
+  if (!name) return undefined;
+  return findProperty(schema, name);
+}
+
+function requireField(schema: NotionSchema, name: string, hint: string): NotionProperty {
+  const property = findProperty(schema, name);
+  if (!property) {
+    throw new PipelineError(`${hint} The database has no property named "${name}".`);
+  }
+  return property;
+}
+
+function fieldProps(fields: DealFields): Array<NotionProperty | undefined> {
+  return [
+    fields.name,
+    fields.title,
+    fields.stage,
+    fields.value,
+    fields.gci,
+    fields.probability,
+    fields.clients,
+    fields.property,
+    fields.closing,
+    fields.listDate,
+    fields.next,
+    fields.dealType,
+    ...(fields.extras ?? []),
+  ];
+}
+
+function propertyList(...fields: Array<NotionProperty | undefined>): string[] {
+  const names: string[] = [];
+  for (const field of fields) {
+    if (field && !names.includes(field.name)) names.push(field.name);
+  }
+  return names;
+}
+
+function dealsFromPages(pages: unknown[], fields: DealFields, titles: Map<string, string>): RawDeal[] {
+  const lookup = (id: string) => titles.get(id);
+  return pages
+    .map((page) => parseDeal(page, fields, lookup))
+    .filter((deal): deal is RawDeal => deal !== null);
+}
+
+export async function loadLivePipeline(pipeline: PipelineId): Promise<PipelineBundle> {
+  if (pipeline === "pm") return loadPm();
+  return loadDeals(pipeline);
+}
+
+async function loadDeals(pipeline: "buyer" | "seller"): Promise<PipelineBundle> {
+  const config = requireLive();
+  if (!config.dealId) {
+    throw new PipelineError("Set DEAL_DATASOURCE_ID to load buyer and seller deals.");
+  }
+  const names = dealPropertyNames();
+  const schema = await getSchema(config.dealId);
+  const stageName = pipeline === "buyer" ? names.buyerStage : names.sellerStage;
+  const stage = requireField(
+    schema,
+    stageName,
+    pipeline === "buyer" ? "Buyer cards need a Buyer Stage property." : "Seller cards need a Seller Stage property.",
+  );
+  if (stage.type !== "status" && stage.type !== "select") {
+    throw new PipelineError(
+      `${stage.name} is a ${stage.type} field. The app can move cards when that property is a status or a select.`,
+    );
+  }
+  const dealType = requireField(schema, names.dealType, "Deals need a Deal Type property so buyers and sellers can be split.");
+  let filter: NotionFilter;
+  try {
+    filter = anyOfFilter(
+      dealType.name,
+      dealType.type,
+      pipeline === "buyer" ? names.buyerTypes : names.sellerTypes,
+    );
+  } catch (error) {
+    throw new PipelineError(error instanceof Error ? error.message : "Deal Type cannot be filtered.");
+  }
+
+  const fields = dealFields(schema, names, stage, dealType);
+  const pages = await queryAll(config.dealId, filter, propertyList(...fieldProps(fields)));
+  const relationFields = [fields.clients, fields.property, fields.name, fields.title].filter(
+    (field): field is NotionProperty => Boolean(field),
+  );
+  const relationTargets = pages.flatMap((page) => collectRelationIds(page, relationFields));
+  const resolved = await titlesFor(relationTargets);
+  const deals = dealsFromPages(pages, fields, resolved.titles);
+  const warnings = fieldWarnings(names, schema, resolved.failed, resolved.truncated);
+  const stageNames = stage.options.map((option) => option.name);
+
+  return bundle(pipeline, "price", stage.name, stageNames, deals, warnings);
+}
+
+async function loadPm(): Promise<PipelineBundle> {
+  const config = requireLive();
+  if (!config.pmId) {
+    throw new PipelineError("Set PM_DATASOURCE_ID to load property-management referrals.");
+  }
+  const names = pmPropertyNames();
+  const schema = await getSchema(config.pmId);
+  const stage = requireField(schema, names.stage, "Referral cards need a Stage property.");
+  if (stage.type !== "status" && stage.type !== "select") {
+    throw new PipelineError(
+      `${stage.name} is a ${stage.type} field. The app can move cards when that property is a status or a select.`,
+    );
+  }
+  const fields = pmFields(schema, names, stage);
+  const pages = await queryAll(config.pmId, null, propertyList(...fieldProps(fields)));
+  const relationFields = [fields.property, fields.name, fields.title].filter(
+    (field): field is NotionProperty => Boolean(field),
+  );
+  const resolved = await titlesFor(pages.flatMap((page) => collectRelationIds(page, relationFields)));
+  const deals = dealsFromPages(pages, fields, resolved.titles);
+  const warnings: string[] = [];
+  if (!findProperty(schema, names.fee)) {
+    warnings.push(`No "${names.fee}" property, so fee totals stay blank. Fee Estimate is read from Notion and is not recalculated.`);
+  }
+  if (resolved.failed) warnings.push(relationWarning());
+  if (resolved.truncated) warnings.push("Some linked records were skipped so the board could finish loading.");
+  return bundle("pm", "fee", stage.name, stage.options.map((option) => option.name), deals, warnings);
+}
+
+export async function moveLiveDeal(pipeline: PipelineId, pageId: string, stage: string): Promise<void> {
+  const config = requireLive();
+  const dataSourceId = pipeline === "pm" ? config.pmId : config.dealId;
+  if (!dataSourceId) {
+    throw new PipelineError(pipeline === "pm" ? "Set PM_DATASOURCE_ID." : "Set DEAL_DATASOURCE_ID.");
+  }
+  const schema = await getSchema(dataSourceId);
+  const stageName =
+    pipeline === "pm"
+      ? pmPropertyNames().stage
+      : pipeline === "buyer"
+        ? dealPropertyNames().buyerStage
+        : dealPropertyNames().sellerStage;
+  const stageProperty = requireField(schema, stageName, "The stage property is missing.");
+  const allowed = new Set(stageProperty.options.map((option) => option.name));
+  if (allowed.size > 0 && !allowed.has(stage)) {
+    throw new PipelineError(`"${stage}" is not one of the ${stageProperty.name} options in Notion.`);
+  }
+  const page = await notionFetch(`/pages/${encodeURIComponent(pageId)}`);
+  const parentId = pageParentDataSourceId(page);
+  if (parentId && normalizeDataSourceId(parentId) !== normalizeDataSourceId(dataSourceId)) {
+    throw new PipelineError("That card is not in this pipeline.", 404);
+  }
+  await notionFetch(`/pages/${encodeURIComponent(pageId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      properties: stageWriteBody(stageProperty.name, stageProperty.type, stage),
+    }),
+  });
+}
+
+function dealFields(
+  schema: NotionSchema,
+  names: DealPropertyNames,
+  stage: NotionProperty,
+  dealType: NotionProperty,
+): DealFields {
+  return {
+    name: optional(schema, names.name),
+    title: findTitle(schema),
+    stage,
+    value: optional(schema, names.price),
+    gci: optional(schema, names.gci),
+    probability: optional(schema, names.probability),
+    clients: optional(schema, names.clients),
+    property: optional(schema, names.property),
+    closing: optional(schema, names.closing),
+    listDate: optional(schema, names.listDate),
+    next: optional(schema, names.next),
+    dealType,
+  };
+}
+
+function pmFields(schema: NotionSchema, names: PmPropertyNames, stage: NotionProperty): DealFields {
+  const units = optional(schema, names.units);
+  const source = optional(schema, names.source);
+  return {
+    name: optional(schema, names.name),
+    title: findTitle(schema),
+    stage,
+    value: optional(schema, names.fee),
+    property: optional(schema, names.property),
+    next: optional(schema, names.next),
+    extras: [units, source].filter((field): field is NotionProperty => Boolean(field)),
+  };
+}
+
+function fieldWarnings(
+  names: DealPropertyNames,
+  schema: NotionSchema,
+  relationsFailed: boolean,
+  truncated: boolean,
+): string[] {
+  const warnings: string[] = [];
+  if (!findProperty(schema, names.price)) {
+    warnings.push(`No "${names.price}" property, so price totals stay blank.`);
+  }
+  if (!findProperty(schema, names.gci)) {
+    warnings.push(`No "${names.gci}" property, so GCI totals stay blank.`);
+  }
+  if (relationsFailed) warnings.push(relationWarning());
+  if (truncated) warnings.push("Some linked records were skipped so the board could finish loading.");
+  return warnings;
+}
+
+function relationWarning(): string {
+  return "Some linked contact or property names could not be loaded. Share those databases with the integration to show them on the cards.";
+}
+
+function bundle(
+  pipeline: PipelineId,
+  valueKind: PipelineBundle["valueKind"],
+  stageProperty: string,
+  stageNames: string[],
+  deals: RawDeal[],
+  warnings: string[],
+): PipelineBundle {
+  const names = stageNames.length > 0 ? stageNames : uniqueStages(deals);
+  if (stageNames.length === 0) {
+    warnings = [
+      ...warnings,
+      "Notion did not list stage options, so the columns are the stages currently on the cards.",
+    ];
+  }
+  return {
+    pipeline,
+    mode: "live",
+    stageNames: names,
+    deals,
+    stageProperty,
+    valueKind,
+    warnings,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+function uniqueStages(deals: RawDeal[]): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const deal of deals) {
+    const stage = deal.stage.trim();
+    if (!stage || seen.has(stage)) continue;
+    seen.add(stage);
+    names.push(stage);
+  }
+  return names;
+}

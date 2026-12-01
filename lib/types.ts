@@ -1,0 +1,91 @@
+export type PipelineId = "buyer" | "seller" | "pm";
+
+export type Aging = "fresh" | "amber" | "red" | "terminal";
+
+export type ValueKind = "price" | "fee";
+
+export type RawDeal = {
+  id: string;
+  name: string;
+  stage: string;
+  value: number | null;
+  gci: number | null;
+  probability: number | null;
+  detail: string;
+  clients: string | null;
+  property: string | null;
+  closingDate: string | null;
+  listDate: string | null;
+  nextStep: string | null;
+  dealType: string | null;
+  notionUrl: string | null;
+  editedAt: string;
+};
+
+export type ViewCard = {
+  id: string;
+  name: string;
+  detail: string;
+  stage: string;
+  phaseId: string;
+  value: number | null;
+  gci: number | null;
+  probability: number | null;
+  days: number;
+  aging: Aging;
+  closingLabel: string | null;
+  listLabel: string | null;
+  nextStep: string | null;
+  dealType: string | null;
+  notionUrl: string | null;
+  dual: boolean;
+};
+
+export type ViewStage = {
+  name: string;
+  count: number;
+  value: number;
+};
+
+export type PhaseKind = "flow" | "lost" | "other" | "unstaged";
+
+export type ViewPhase = {
+  id: string;
+  name: string;
+  kind: PhaseKind;
+  count: number;
+  value: number;
+  gci: number;
+  reached: number | null;
+  conversionToNext: number | null;
+  stages: ViewStage[];
+};
+
+export type PipelineStats = {
+  openValue: number;
+  openCount: number;
+  leadToClosePct: number | null;
+  stalled: number;
+  gci: number | null;
+};
+
+export type PipelineBundle = {
+  pipeline: PipelineId;
+  mode: "demo" | "live";
+  stageNames: string[];
+  deals: RawDeal[];
+  stageProperty: string;
+  valueKind: ValueKind;
+  warnings: string[];
+  fetchedAt: string;
+};
+
+export type PipelineView = PipelineBundle & {
+  stats: PipelineStats;
+  phases: ViewPhase[];
+  cards: ViewCard[];
+};
+
+export function isPipeline(value: unknown): value is PipelineId {
+  return value === "buyer" || value === "seller" || value === "pm";
+}
