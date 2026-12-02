@@ -189,6 +189,100 @@ test("calendar events in the next 14 days match a name or email and skip bad rec
   assert.equal(matches.some((event) => event.title === "Team huddle"), false);
 });
 
+test("a 2024 recurring feed only shows occurrences in the next 14 days", () => {
+  const now = Date.parse("2026-12-02T20:00:00.000Z");
+  const text = [
+    "BEGIN:VCALENDAR",
+    "BEGIN:VTIMEZONE",
+    "TZID:America/New_York",
+    "END:VTIMEZONE",
+    "BEGIN:VEVENT",
+    "UID:weekly-2024",
+    "DTSTART;TZID=America/New_York:20240102T100000",
+    "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=TU",
+    "SUMMARY:Tuesday pipeline",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:weekly-exdate",
+    "DTSTART;TZID=America/New_York:20240102T100000",
+    "RRULE:FREQ=WEEKLY;BYDAY=TU",
+    "EXDATE;TZID=America/New_York:20261208T100000",
+    "SUMMARY:Tuesday with a skip",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:weekly-moved",
+    "DTSTART;TZID=America/New_York:20240102T100000",
+    "RRULE:FREQ=WEEKLY;BYDAY=TU",
+    "SUMMARY:Standing check-in",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:weekly-moved",
+    "RECURRENCE-ID;TZID=America/New_York:20261208T100000",
+    "DTSTART;TZID=America/New_York:20261209T110000",
+    "SUMMARY:Moved check-in",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:weekly-cancelled",
+    "DTSTART;TZID=America/New_York:20240102T100000",
+    "RRULE:FREQ=WEEKLY;BYDAY=TU",
+    "SUMMARY:Sometimes cancelled",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:weekly-cancelled",
+    "RECURRENCE-ID;TZID=America/New_York:20261208T100000",
+    "DTSTART;TZID=America/New_York:20261208T100000",
+    "STATUS:CANCELLED",
+    "SUMMARY:Sometimes cancelled",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:all-day",
+    "DTSTART;VALUE=DATE:20261210",
+    "SUMMARY:Inspection day",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:old-one-off",
+    "DTSTART:20240315T150000Z",
+    "SUMMARY:Old closing",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:cancelled-one-off",
+    "DTSTART;TZID=America/New_York:20261204T090000",
+    "STATUS:CANCELLED",
+    "SUMMARY:Cancelled showing",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:monthly-rent",
+    "DTSTART;TZID=America/New_York:20240110T090000",
+    "RRULE:FREQ=MONTHLY;BYMONTHDAY=10",
+    "SUMMARY:Rent review",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\n");
+  const events = parseIcs(text, now);
+  assert.equal(events.some((event) => event.start.startsWith("2024")), false);
+  assert.equal(events.some((event) => event.title === "Old closing"), false);
+  assert.equal(events.some((event) => event.title === "Cancelled showing"), false);
+  const tuesdays = events.filter((event) => event.title === "Tuesday pipeline").map((event) => event.start);
+  assert.deepEqual(tuesdays, ["2026-12-08T15:00:00.000Z", "2026-12-15T15:00:00.000Z"]);
+  assert.deepEqual(
+    events.filter((event) => event.title === "Tuesday with a skip").map((event) => event.start),
+    ["2026-12-15T15:00:00.000Z"],
+  );
+  assert.equal(events.some((event) => event.title === "Standing check-in" && event.start.startsWith("2026-12-08")), false);
+  assert.equal(events.some((event) => event.title === "Moved check-in" && event.start === "2026-12-09T16:00:00.000Z"), true);
+  assert.equal(events.some((event) => event.title === "Sometimes cancelled" && event.start.startsWith("2026-12-08")), false);
+  assert.equal(events.some((event) => event.title === "Sometimes cancelled" && event.start.startsWith("2026-12-15")), true);
+  assert.equal(events.some((event) => event.title === "Inspection day" && event.start === "2026-12-10T05:00:00.000Z"), true);
+  assert.deepEqual(
+    events.filter((event) => event.title === "Rent review").map((event) => event.start),
+    ["2026-12-10T14:00:00.000Z"],
+  );
+  for (const event of events) {
+    const start = Date.parse(event.start);
+    assert.ok(start >= Date.parse("2026-12-02T05:00:00.000Z") && start <= now + 14 * 86_400_000);
+  }
+});
+
 test("contact field names stay overridable", () => {
   const phone = fieldDef("phone");
   const follow = fieldDef("nextFollowUp");
