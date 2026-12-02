@@ -65,6 +65,7 @@ export function stageWriteBody(
 export type NotionFilter =
   | { property: string; status: { equals: string } }
   | { property: string; select: { equals: string } }
+  | { property: string; select: { is_empty: true } }
   | { property: string; multi_select: { contains: string } }
   | { property: string; rich_text: { equals: string } }
   | { property: string; title: { equals: string } }
@@ -155,8 +156,13 @@ export function readDate(prop: unknown): string | null {
   if (prop.type === "date" && isRecord(prop.date) && typeof prop.date.start === "string") return prop.date.start;
   if (prop.type === "created_time" && typeof prop.created_time === "string") return prop.created_time;
   if (prop.type === "last_edited_time" && typeof prop.last_edited_time === "string") return prop.last_edited_time;
-  if (prop.type === "formula" && isRecord(prop.formula) && prop.formula.type === "date") {
-    return isRecord(prop.formula.date) && typeof prop.formula.date.start === "string" ? prop.formula.date.start : null;
+  if (prop.type === "formula" || prop.type === "rollup") {
+    const bag = prop.type === "formula" ? prop.formula : prop.rollup;
+    if (!isRecord(bag)) return null;
+    if (bag.type === "date" && isRecord(bag.date) && typeof bag.date.start === "string") return bag.date.start;
+    if (bag.type === "string" && typeof bag.string === "string" && /^\d{4}-\d{2}-\d{2}/.test(bag.string)) {
+      return bag.string.slice(0, 10);
+    }
   }
   return null;
 }
@@ -193,6 +199,11 @@ export type DealFields = {
   checklist?: NotionProperty;
   portalToken?: NotionProperty;
   units?: NotionProperty;
+  phone?: NotionProperty;
+  tier?: NotionProperty;
+  leadStatus?: NotionProperty;
+  nextFollowUp?: NotionProperty;
+  daysSinceContact?: NotionProperty;
   extras?: NotionProperty[];
 };
 
@@ -238,11 +249,28 @@ export function parseDeal(
     dealType: readField(fields.dealType) || null,
     notionUrl: typeof page.url === "string" ? page.url : null,
     editedAt: typeof page.last_edited_time === "string" ? page.last_edited_time : new Date(0).toISOString(),
-    lastContactAt: fields.lastContact ? readDate(props[fields.lastContact.name]) : null,
     units: fields.units ? readNumber(props[fields.units.name]) : null,
     checklist: fields.checklist ? parseChecklist(readText(props[fields.checklist.name])) : null,
     portalToken: fields.portalToken ? readText(props[fields.portalToken.name]) || null : null,
+    phone: fields.phone ? readText(props[fields.phone.name]) || null : null,
+    tier: fields.tier ? readText(props[fields.tier.name]) || null : null,
+    leadStatus: fields.leadStatus ? readText(props[fields.leadStatus.name]) || null : null,
+    nextFollowUp: fields.nextFollowUp ? readDate(props[fields.nextFollowUp.name]) : null,
+    lastContactAt: contactMoment(fields, props),
   };
+}
+
+function contactMoment(fields: DealFields, props: Record<string, unknown>): string | null {
+  const dated = fields.lastContact ? readDate(props[fields.lastContact.name]) : null;
+  if (dated) return dated;
+  if (!fields.daysSinceContact) return null;
+  const days = readNumber(props[fields.daysSinceContact.name]);
+  if (days == null || days < 0) return null;
+  return new Date(Date.now() - days * 86_400_000).toISOString();
+}
+
+export function clearSelect(propertyName: string): Record<string, unknown> {
+  return { [propertyName]: { select: null } };
 }
 
 export function richTextWrite(propertyName: string, content: string): Record<string, unknown> {

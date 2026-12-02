@@ -19,6 +19,7 @@ export function KanbanBoard({
   valueKind,
   selectedId,
   saving,
+  blankLabel = "No stage yet",
   onSelect,
   onMove,
 }: {
@@ -27,6 +28,7 @@ export function KanbanBoard({
   valueKind: ValueKind;
   selectedId: string | null;
   saving: boolean;
+  blankLabel?: string;
   onSelect: (id: string) => void;
   onMove: (id: string, stage: string) => void;
 }) {
@@ -48,7 +50,7 @@ export function KanbanBoard({
         const hit = document.elementFromPoint(event.clientX, event.clientY);
         if (chip) chip.style.visibility = "";
         over = hit?.closest("[data-stage-name]")?.getAttribute("data-stage-name") ?? null;
-        if (over === "No stage yet") over = null;
+        if (over === blankLabel && blankLabel !== "Unassigned") over = null;
         const scroller = scrollerRef.current;
         if (scroller) {
           const rect = scroller.getBoundingClientRect();
@@ -77,7 +79,7 @@ export function KanbanBoard({
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
     };
-  }, [onMove]);
+  }, [blankLabel, onMove]);
 
   const draggingCard = drag?.active ? cards.find((card) => card.id === drag.id) : null;
 
@@ -102,9 +104,9 @@ export function KanbanBoard({
             <div className="flex items-start gap-2">
               {phase.stages.map((stage) => {
                 const columnCards = cards.filter(
-                  (card) => card.phaseId === phase.id && (card.stage || "No stage yet") === stage.name,
+                  (card) => card.phaseId === phase.id && (card.stage || blankLabel) === stage.name,
                 );
-                const armed = Boolean(selectedId) && stage.name !== "No stage yet";
+                const armed = Boolean(selectedId) && (stage.name !== "No stage yet");
                 const hot = drag?.over === stage.name;
                 return (
                   <div
@@ -214,10 +216,14 @@ function DealCard({
         {card.value !== null ? (
           <span className="text-xs font-semibold text-[#0B2545]">{formatMoney(card.value, valueKind)}</span>
         ) : null}
+        {card.tier ? (
+          <span className="rounded-md bg-[#0B2545]/5 px-1.5 text-[11px] text-[#0B2545]/80">{card.tier}</span>
+        ) : null}
+        {card.phone ? <span className="text-[11px] text-[#0B2545]/70">{card.phone}</span> : null}
         {card.stage ? (
           <span className="rounded-md border border-[#0B2545]/10 px-1.5 text-[11px] text-[#0B2545]/80">{card.stage}</span>
         ) : (
-          <span className="rounded-md border border-[#C2413B]/30 px-1.5 text-[11px] text-[#C2413B]">No stage</span>
+          <span className="rounded-md border border-[#C9A227]/50 px-1.5 text-[11px] text-[#0B2545]">Unassigned</span>
         )}
         {card.dual ? (
           <span className="rounded-md bg-[#0B2545] px-1.5 text-[11px] text-[#E6C35C]">Dual</span>
@@ -227,11 +233,15 @@ function DealCard({
         ) : null}
       </span>
       <span className="mt-1.5 block text-[11px] leading-snug text-[#0B2545]/60">
-        {card.days}d since last edit
+        {card.contactLabel ? `Contact ${card.contactLabel} · ${card.quietDays}d` : `${card.days}d since last edit`}
         {card.aging === "amber" ? " · aging" : ""}
         {card.aging === "red" ? " · stalled" : ""}
+        {card.followUpLabel ? ` · Follow up ${card.followUpLabel}` : ""}
         {card.nextStep ? ` · Next: ${card.nextStep}` : ""}
       </span>
+      {card.gci != null ? (
+        <span className="mt-1 block text-[11px] text-[#0B2545]/70">Est. GCI {formatMoney(card.gci, "price")}</span>
+      ) : null}
       {card.nextChecklist ? (
         <span className={`mt-1 block text-[11px] font-semibold ${card.nextChecklist.overdue ? "text-[#C2413B]" : "text-[#0B2545]/75"}`}>
           Next due: {card.nextChecklist.label}

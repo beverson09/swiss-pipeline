@@ -15,8 +15,11 @@ export function buildView(bundle: PipelineBundle, now = Date.now()): PipelineVie
     for (const stage of phase.stages) phaseOfStage.set(normalizeStage(stage), phase.id);
   }
 
+  const blankLabel = bundle.blankStageLabel ?? "No stage yet";
+  const unsortedDeals = bundle.deals.filter((deal) => deal.unsorted);
+  const boardDeals = bundle.deals.filter((deal) => !deal.unsorted);
   const extras: string[] = [];
-  for (const deal of bundle.deals) {
+  for (const deal of boardDeals) {
     const key = normalizeStage(deal.stage);
     if (!key || phaseOfStage.has(key)) continue;
     if (!extras.some((stage) => normalizeStage(stage) === key)) extras.push(deal.stage);
@@ -58,23 +61,24 @@ export function buildView(bundle: PipelineBundle, now = Date.now()): PipelineVie
     }
   }
 
-  const blankDeals = bundle.deals.filter((deal) => !normalizeStage(deal.stage));
-  if (blankDeals.length > 0) {
+  const blankDeals = boardDeals.filter((deal) => !normalizeStage(deal.stage));
+  if (blankDeals.length > 0 || blankLabel === "Unassigned") {
     phases.unshift({
       id: "unstaged",
-      name: "No stage",
+      name: blankLabel === "Unassigned" ? "Unassigned" : "No stage",
       kind: "unstaged",
       count: 0,
       value: 0,
       gci: 0,
       reached: null,
       conversionToNext: null,
-      stages: [{ name: "No stage yet", count: 0, value: 0 }],
+      stages: [{ name: blankLabel, count: 0, value: 0 }],
     });
   }
 
   const threshold = bundle.attentionDays ?? 14;
-  const cards: ViewCard[] = bundle.deals.map((deal) => toCard(deal, bundle.pipeline, phaseOfStage, now, threshold));
+  const cards: ViewCard[] = boardDeals.map((deal) => toCard(deal, bundle.pipeline, phaseOfStage, now, threshold));
+  const unsorted = unsortedDeals.map((deal) => toCard(deal, bundle.pipeline, phaseOfStage, now, threshold));
 
   for (const card of cards) {
     const phase = phases.find((item) => item.id === card.phaseId);
@@ -82,7 +86,7 @@ export function buildView(bundle: PipelineBundle, now = Date.now()): PipelineVie
     phase.count += 1;
     phase.value += card.value ?? 0;
     phase.gci += card.gci ?? 0;
-    const columnName = card.stage.trim() ? card.stage : "No stage yet";
+    const columnName = card.stage.trim() ? card.stage : blankLabel;
     const column = phase.stages.find((stage) => normalizeStage(stage.name) === normalizeStage(columnName));
     if (!column) continue;
     column.count += 1;
@@ -125,6 +129,7 @@ export function buildView(bundle: PipelineBundle, now = Date.now()): PipelineVie
     },
     phases,
     cards,
+    unsorted,
   };
 }
 
@@ -137,8 +142,9 @@ function toCard(
 ): ViewCard {
   const stage = deal.stage.trim();
   const phaseId = stage ? (phaseOfStage.get(normalizeStage(stage)) ?? "other") : "unstaged";
-  const days = daysSince(deal.editedAt, now);
+  const editedDays = daysSince(deal.editedAt, now);
   const idle = quietDays(deal.editedAt, deal.lastContactAt, now);
+  const days = deal.lastContactAt ? idle : editedDays;
   return {
     id: deal.id,
     name: deal.name,
@@ -160,6 +166,10 @@ function toCard(
     needsAttention: needsAttention(stage, deal.editedAt, deal.lastContactAt, now, threshold),
     checklistOverdue: overdueItems(deal.checklist, now).length,
     nextChecklist: checklistSummary(pipeline, deal.checklist, now),
+    phone: deal.phone ?? null,
+    tier: deal.tier ?? null,
+    followUpLabel: formatDate(deal.nextFollowUp ?? null),
+    contactLabel: formatDate(deal.lastContactAt ?? null),
   };
 }
 

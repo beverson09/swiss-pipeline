@@ -1,6 +1,24 @@
 import { attentionThreshold } from "./attention";
 import { normalizeChecklist, serializeChecklist } from "./checklist";
-import { getConfig, dealPropertyNames, pmPropertyNames, type DealPropertyNames, type PmPropertyNames } from "./config";
+import {
+  contactsDataSourceId,
+  exclusionLists,
+  firstOpenStage,
+  formatPersonName,
+  isExcludedContact,
+  pipelineSource,
+  stagesForFunnel,
+  type FunnelTypeName,
+} from "./contacts";
+import {
+  contactPropertyNames,
+  getConfig,
+  dealPropertyNames,
+  pmPropertyNames,
+  type ContactPropertyNames,
+  type DealPropertyNames,
+  type PmPropertyNames,
+} from "./config";
 import { NotionError, PipelineError } from "./errors";
 import {
   anyOfFilter,
@@ -11,8 +29,12 @@ import {
   normalizeDataSourceId,
   pageParentDataSourceId,
   pageTitle,
+  clearSelect,
   parseDeal,
   parseSchema,
+  readNumber,
+  readText,
+  relationIds,
   richTextWrite,
   stageWriteBody,
   type DealFields,
@@ -182,6 +204,11 @@ function fieldProps(fields: DealFields): Array<NotionProperty | undefined> {
     fields.checklist,
     fields.portalToken,
     fields.units,
+    fields.phone,
+    fields.tier,
+    fields.leadStatus,
+    fields.nextFollowUp,
+    fields.daysSinceContact,
     ...(fields.extras ?? []),
   ];
 }
@@ -203,7 +230,202 @@ function dealsFromPages(pages: unknown[], fields: DealFields, titles: Map<string
 
 export async function loadLivePipeline(pipeline: PipelineId): Promise<PipelineBundle> {
   if (pipeline === "pm") return loadPm();
+  if (pipelineSource() === "contacts") return loadContacts(pipeline);
   return loadDeals(pipeline);
+}
+
+async function loadContacts(pipeline: "buyer" | "seller"): Promise<PipelineBundle> {
+  const dataSourceId = contactsDataSourceId();
+  const names = contactPropertyNames();
+  const schema = await getSchema(dataSourceId);
+  const funnelType = requireField(schema, names.funnelType, "Contacts need a Funnel Type select.");
+  const funnelStage = requireField(schema, names.funnelStage, "Contacts need a Funnel Stage select.");
+  if (funnelType.type !== "select" || funnelStage.type !== "select") {
+    throw new PipelineError("Funnel Type and Funnel Stage need to be select properties.");
+  }
+  const filter: NotionFilter =
+    pipeline === "buyer"
+      ? {
+          or: [
+            { property: funnelType.name, select: { equals: "Buyer" } },
+            { property: funnelType.name, select: { is_empty: true } },
+          ],
+        }
+      : { property: funnelType.name, select: { equals: "Seller" } };
+  const fields = contactFields(schema, names, funnelStage, funnelType);
+  let pages: unknown[];
+  try {
+    pages = await queryAll(dataSourceId, filter, propertyList(...fieldProps(fields)));
+  } catch (error) {
+    if (!(error instanceof NotionError) || error.status !== 400) throw error;
+    pages = await queryAll(dataSourceId, null, propertyList(...fieldProps(fields)));
+  }
+  const relation = dealRelationProperty(schema, names.dealRelation);
+  const resolved = await titlesFor(pages.flatMap((page) => collectRelationIds(page, [fields.property, fields.title])));
+  const relationByDeal = new Map<string, string[]>();
+  let deals: RawDeal[] = pages.flatMap((page) => {
+    const deal = parseDeal(page, fields, (id) => resolved.titles.get(id));
+    if (!deal) return [];
+    const typeName = deal.dealType?.trim() ?? "";
+    const wanted = pipeline === "buyer" ? "buyer" : "seller";
+    if (typeName.toLowerCase() !== wanted && !(pipeline === "buyer" && typeName === "")) return [];
+    if (relation && isRecord(page) && isRecord(page.properties)) {
+      relationByDeal.set(deal.id, relationIds(page.properties[relation.name]));
+    }
+    return [{
+      ...deal,
+      name: formatPersonName(deal.name),
+      clients: formatPersonName(deal.clients ?? deal.name),
+      unsorted: typeName === "",
+      dealType: typeName === "" ? null : typeName.toLowerCase() === "seller" ? "Seller" : "Buyer",
+    }];
+  });
+  const excluded = exclusionLists();
+  const before = deals.length;
+  deals = deals.filter((deal) => !isExcludedContact(deal.leadStatus, deal.tier, excluded));
+  const warnings: string[] = [];
+  if (before !== deals.length) {
+    warnings.push(`${before - deals.length} contacts were hidden by EXCLUDE_LEAD_STATUSES or EXCLUDE_RELATIONSHIP_TIERS.`);
+  }
+  if (relation) deals = await attachLinkedDeals(deals, relationByDeal);
+  const checklistProperty = findProperty(schema, names.checklist);
+  const checklistPersisted = checklistProperty?.type === "rich_text";
+  if (!checklistPersisted) {
+    warnings.push(
+      `No rich text "${names.checklist}" property on Contacts, so checklist edits stay in server memory until this host sleeps.`,
+    );
+  }
+  const stageNames = stagesForFunnel(
+    funnelStage.options.map((option) => option.name),
+    pipeline === "buyer" ? "Buyer" : "Seller",
+  );
+  const result = bundle(pipeline, "price", funnelStage.name, stageNames, deals, warnings, checklistPersisted);
+  return { ...result, source: "contacts", blankStageLabel: "Unassigned" };
+}
+
+export async function assignLiveContact(pageId: string, funnelType: FunnelTypeName): Promise<void> {
+  const dataSourceId = contactsDataSourceId();
+  const names = contactPropertyNames();
+  const schema = await getSchema(dataSourceId);
+  const typeProperty = requireField(schema, names.funnelType, "Contacts need a Funnel Type select.");
+  const stageProperty = requireField(schema, names.funnelStage, "Contacts need a Funnel Stage select.");
+  const stage = firstOpenStage(stagesForFunnel(stageProperty.options.map((option) => option.name), funnelType));
+  await notionFetch(`/pages/${encodeURIComponent(pageId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      properties: {
+        ...stageWriteBody(typeProperty.name, "select", funnelType),
+        ...stageWriteBody(stageProperty.name, "select", stage),
+      },
+    }),
+  });
+}
+
+async function moveContactStage(pipeline: "buyer" | "seller", pageId: string, stage: string): Promise<void> {
+  const dataSourceId = contactsDataSourceId();
+  const names = contactPropertyNames();
+  const schema = await getSchema(dataSourceId);
+  const stageProperty = requireField(schema, names.funnelStage, "Contacts need a Funnel Stage select.");
+  const allowed = new Set(stagesForFunnel(stageProperty.options.map((option) => option.name), pipeline === "buyer" ? "Buyer" : "Seller"));
+  if (stage !== "Unassigned" && !allowed.has(stage)) {
+    throw new PipelineError(`"${stage}" is not one of the ${stageProperty.name} options for ${pipeline}s.`);
+  }
+  const page = await notionFetch(`/pages/${encodeURIComponent(pageId)}`);
+  const parentId = pageParentDataSourceId(page);
+  if (parentId && normalizeDataSourceId(parentId) !== normalizeDataSourceId(dataSourceId)) {
+    throw new PipelineError("That contact is not in the Contacts database.", 404);
+  }
+  await notionFetch(`/pages/${encodeURIComponent(pageId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      properties: stage === "Unassigned" ? clearSelect(stageProperty.name) : stageWriteBody(stageProperty.name, "select", stage),
+    }),
+  });
+}
+
+async function findContactByToken(token: string): Promise<{ pipeline: PipelineId; deal: RawDeal } | null> {
+  const dataSourceId = contactsDataSourceId();
+  const names = contactPropertyNames();
+  const schema = await getSchema(dataSourceId);
+  const tokenProperty = findProperty(schema, names.portalToken);
+  const stage = findProperty(schema, names.funnelStage);
+  const funnelType = findProperty(schema, names.funnelType);
+  if (!tokenProperty || tokenProperty.type !== "rich_text" || !stage || !funnelType) return null;
+  const fields = contactFields(schema, names, stage, funnelType);
+  const pages = await queryAll(dataSourceId, { property: tokenProperty.name, rich_text: { equals: token } }, propertyList(...fieldProps(fields)));
+  const deal = dealsFromPages(pages, fields, new Map()).find((item) => item.portalToken === token);
+  if (!deal) return null;
+  const named = { ...deal, name: formatPersonName(deal.name) };
+  return { pipeline: named.dealType?.toLowerCase() === "seller" ? "seller" : "buyer", deal: named };
+}
+
+function contactFields(
+  schema: NotionSchema,
+  names: ContactPropertyNames,
+  stage: NotionProperty,
+  funnelType: NotionProperty,
+): DealFields {
+  return {
+    title: findTitle(schema),
+    stage,
+    dealType: funnelType,
+    phone: optional(schema, names.phone),
+    tier: optional(schema, names.tier),
+    leadStatus: optional(schema, names.leadStatus),
+    lastContact: optional(schema, names.lastContact),
+    daysSinceContact: optional(schema, names.daysSinceContact),
+    nextFollowUp: optional(schema, names.nextFollowUp),
+    checklist: optional(schema, names.checklist),
+    portalToken: optional(schema, names.portalToken),
+  };
+}
+
+function dealRelationProperty(schema: NotionSchema, configured: string): NotionProperty | undefined {
+  const named = findProperty(schema, configured) ?? findProperty(schema, "Deal") ?? findProperty(schema, "Deals");
+  return named?.type === "relation" ? named : undefined;
+}
+
+async function attachLinkedDeals(deals: RawDeal[], relationByDeal: Map<string, string[]>): Promise<RawDeal[]> {
+  const ids = deals.flatMap((deal) => relationByDeal.get(deal.id) ?? []);
+  const unique = [...new Set(ids)].slice(0, 80);
+  const linked = new Map<string, { price: number | null; gci: number | null; property: string | null }>();
+  await mapPool(unique, 4, async (id) => {
+    try {
+      linked.set(id, await readLinkedDeal(id));
+    } catch {
+      linked.set(id, { price: null, gci: null, property: null });
+    }
+  });
+  return deals.map((deal) => {
+    const related = relationByDeal.get(deal.id) ?? [];
+    const info = related.map((id) => linked.get(id)).find((item) => item && (item.price != null || item.gci != null || item.property));
+    if (!info) return deal;
+    return {
+      ...deal,
+      value: info.price ?? deal.value,
+      gci: info.gci ?? deal.gci,
+      property: info.property ?? deal.property,
+      detail: [deal.detail, info.property].filter(Boolean).join(" · "),
+    };
+  });
+}
+
+async function readLinkedDeal(pageId: string): Promise<{ price: number | null; gci: number | null; property: string | null }> {
+  const page = await notionFetch(`/pages/${encodeURIComponent(pageId)}`);
+  if (!isRecord(page) || !isRecord(page.properties)) return { price: null, gci: null, property: null };
+  const names = dealPropertyNames();
+  const props = page.properties;
+  const readNamed = (wanted: string) => {
+    const entry = Object.entries(props).find(([key, value]) => key === wanted || (isRecord(value) && value.name === wanted));
+    return entry?.[1];
+  };
+  const propertyValue = readNamed(names.property);
+  const propertyText = readText(propertyValue);
+  return {
+    price: readNumber(readNamed(names.price)),
+    gci: readNumber(readNamed(names.gci)),
+    property: propertyText || null,
+  };
 }
 
 async function loadDeals(pipeline: "buyer" | "seller"): Promise<PipelineBundle> {
@@ -289,6 +511,10 @@ async function loadPm(): Promise<PipelineBundle> {
 }
 
 export async function moveLiveDeal(pipeline: PipelineId, pageId: string, stage: string): Promise<void> {
+  if (pipeline !== "pm" && pipelineSource() === "contacts") {
+    await moveContactStage(pipeline, pageId, stage);
+    return;
+  }
   const config = requireLive();
   const dataSourceId = pipeline === "pm" ? config.pmId : config.dealId;
   if (!dataSourceId) {
@@ -416,8 +642,9 @@ export async function saveLiveChecklist(
   pageId: string,
   items: ChecklistItem[],
 ): Promise<{ persisted: boolean; warning?: string }> {
-  const names = dealPropertyNames();
-  const property = await writableRichText(requireLive().dealId, names.checklist);
+  const names = pipelineSource() === "contacts" ? contactPropertyNames() : dealPropertyNames();
+  const dataSourceId = pipelineSource() === "contacts" ? contactsDataSourceId() : requireLive().dealId;
+  const property = await writableRichText(dataSourceId, names.checklist);
   const normalized = normalizeChecklist(items);
   if (!property) {
     rememberChecklist(pageId, normalized);
@@ -436,8 +663,14 @@ export async function saveLivePortalToken(
   token: string,
 ): Promise<{ persisted: boolean; warning?: string }> {
   const config = requireLive();
-  const dataSourceId = pipeline === "pm" ? config.pmId : config.dealId;
-  const propertyName = pipeline === "pm" ? pmPropertyNames().portalToken : dealPropertyNames().portalToken;
+  const dataSourceId =
+    pipeline === "pm" ? config.pmId : pipelineSource() === "contacts" ? contactsDataSourceId() : config.dealId;
+  const propertyName =
+    pipeline === "pm"
+      ? pmPropertyNames().portalToken
+      : pipelineSource() === "contacts"
+        ? contactPropertyNames().portalToken
+        : dealPropertyNames().portalToken;
   const property = await writableRichText(dataSourceId, propertyName);
   if (!property) {
     return {
@@ -450,6 +683,10 @@ export async function saveLivePortalToken(
 }
 
 export async function findLiveDealByToken(token: string): Promise<{ pipeline: PipelineId; deal: RawDeal } | null> {
+  if (pipelineSource() === "contacts") {
+    const contact = await findContactByToken(token);
+    if (contact) return contact;
+  }
   const config = requireLive();
   const searches: Array<{ pipeline: PipelineId; dataSourceId: string }> = [];
   if (config.dealId) {

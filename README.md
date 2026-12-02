@@ -32,7 +32,15 @@ npm start
 
 Drop a logo file at `public/logo.svg` and redeploy. Until then the header keeps a labeled logo slot.
 
-Each tab lists open deals with no edit or contact for `ATTENTION_DAYS` (default 14), most neglected first. Buyer and seller cards can carry a contract-to-close checklist. In live mode that checklist is stored in a rich text property named `Closing Checklist` when that property exists. Client links are unguessable and read-only. A rich text `Portal Token` property keeps them after a restart. Goals and This week stay inside the app and do not send email.
+Buyers and Sellers read the Contacts database by default (`PIPELINE_SOURCE=contacts`). A contact is the card. Funnel Type chooses the tab, and Funnel Stage is the column. Contacts with a type and no stage sit in Unassigned. Contacts with no type sit in Unsorted on the Buyers tab; choosing Buyer or Seller writes Funnel Type and the first stage. Set `PIPELINE_SOURCE=deals` to use the Deals database again.
+
+`CONTACTS_DATASOURCE_ID` defaults to `9d8e8a3a-1f72-4524-bd60-1485dd828463`. Live mode reads Funnel Stage options from Notion and keeps that order. The built-in lists are only the known names used to tell buyer stages from seller stages. "2. Contacted" stays on the buyer board. Sellers use "2b. Listing Consult Scheduled".
+
+Card names stored as "Last, First" display as "First Last". Tier reads Relationship Tier, phone reads Phone, last contact reads Last Contact (date, formula, or rollup) or Days Since Contact, and the next date reads Next Follow-up. If those properties are missing, the card falls back to the last edited time and leaves the blank fields empty. A linked Deal relation (property name `Deal`, or `Deals` when that is the relation) can add price, property, and Est. GCI. Vendor and partner contacts are not guessed: set `EXCLUDE_LEAD_STATUSES` and `EXCLUDE_RELATIONSHIP_TIERS` to the exact option names, separated by `|`.
+
+Checklist and portal tokens use rich text properties named Closing Checklist and Portal Token on the contact page when `PIPELINE_SOURCE=contacts`. If either property is missing, that feature stays in server memory.
+
+Each tab lists open people with no edit or contact for `ATTENTION_DAYS` (default 14), most neglected first. Goals and This week stay inside the app and do not send email.
 
 Phase groups live in `lib/phases.ts`. A stage Notion adds later shows up on its own, in the nearest phase, without a code change. Rename a group in that file when you want a different funnel.
 

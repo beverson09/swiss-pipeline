@@ -113,6 +113,26 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
     }, 0);
   }, []);
 
+  const assign = useCallback(
+    async (pageId: string, funnelType: "Buyer" | "Seller") => {
+      setSaving(true);
+      setError(undefined);
+      try {
+        await requestJson("/api/assign", {
+          method: "POST",
+          body: JSON.stringify({ pageId, funnelType }),
+        });
+        setBundles({});
+        if (funnelType === "Seller") setTab("seller");
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "The contact was not sorted.");
+      } finally {
+        setSaving(false);
+      }
+    },
+    [],
+  );
+
   const saveChecklist = useCallback(
     async (items: ChecklistItem[]) => {
       if (!selectedId || saving) return;
@@ -317,7 +337,31 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
               </p>
             ) : null}
             {note ? <p className="rounded-xl bg-[#FFF8E8] px-3 py-2 text-sm text-[#0B2545]">{note}</p> : null}
-            <AttentionPanel cards={view.cards} threshold={view.attentionDays ?? 14} onOpen={openDeal} />
+            <AttentionPanel cards={[...view.cards, ...view.unsorted]} threshold={view.attentionDays ?? 14} onOpen={openDeal} />
+            {tab === "buyer" && view.unsorted.length > 0 ? (
+              <section className="rounded-2xl border border-dashed border-[#C9A227] bg-white p-3">
+                <h2 className="text-sm font-semibold text-[#0B2545]">Unsorted contacts</h2>
+                <p className="mt-1 text-xs text-[#0B2545]/65">
+                  These contacts have no Funnel Type. Choosing Buyer or Seller writes that type and the first stage.
+                </p>
+                <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+                  {view.unsorted.map((card) => (
+                    <div key={card.id} className="min-w-[180px] shrink-0 rounded-xl bg-[#F4F0E6] p-3">
+                      <p className="text-sm font-semibold">{card.name}</p>
+                      {card.phone ? <p className="text-xs text-[#0B2545]/70">{card.phone}</p> : null}
+                      <div className="mt-2 flex gap-2">
+                        <Button type="button" size="sm" variant="gold" disabled={saving} onClick={() => void assign(card.id, "Buyer")}>
+                          Buyer
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => void assign(card.id, "Seller")}>
+                          Seller
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
             {view.warnings.map((warning) => (
               <p key={warning} className="rounded-xl bg-white px-3 py-2 text-sm text-[#0B2545]/75">
                 {warning}
@@ -330,6 +374,7 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
               valueKind={view.valueKind}
               selectedId={selectedId}
               saving={saving}
+              blankLabel={view.blankStageLabel ?? "No stage yet"}
               onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
               onMove={(id, stage) => void move(id, stage)}
             />

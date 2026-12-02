@@ -21,5 +21,9 @@ services:
         value: "66b3b235-5da7-4905-9a5e-211c5505f844"
       - key: PM_DATASOURCE_ID
         value: "2cb45da0-0ac3-4abd-8c00-2dcaaa5bb40f"
+      - key: PIPELINE_SOURCE
+        value: contacts
+      - key: CONTACTS_DATASOURCE_ID
+        value: "9d8e8a3a-1f72-4524-bd60-1485dd828463"
       - key: NOTION_VERSION
         value: "2026-03-11"

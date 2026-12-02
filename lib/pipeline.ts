@@ -1,10 +1,14 @@
 import { attentionThreshold } from "./attention";
 import { checklistApplies, normalizeChecklist } from "./checklist";
+import { contactStageList, pipelineSource, type FunnelTypeName } from "./contacts";
 import { getConfig } from "./config";
 import { demoStageNames, demoStageProperty } from "./demo-data";
 import {
+  assignDemoContact,
   findDemoByToken,
+  getDemoContacts,
   getDemoDeals,
+  moveDemoContact,
   moveDemoDeal,
   resetDemoStore,
   setDemoPortalToken,
@@ -12,7 +16,7 @@ import {
 } from "./demo-store";
 import { PipelineError } from "./errors";
 import { buildGoals, getTargets, setTargets, type GoalTargets } from "./goals";
-import { findLiveDealByToken, loadLivePipeline, moveLiveDeal, saveLiveChecklist, saveLivePortalToken } from "./notion";
+import { assignLiveContact, findLiveDealByToken, loadLivePipeline, moveLiveDeal, saveLiveChecklist, saveLivePortalToken } from "./notion";
 import { publicDeal, type PublicDeal } from "./portal-view";
 import {
   applyChecklistOverlay,
@@ -28,16 +32,19 @@ export async function loadPipeline(pipeline: PipelineId): Promise<PipelineBundle
   const config = getConfig();
   if (config.kind === "misconfigured") throw new PipelineError(config.message, 503);
   if (config.kind === "demo") {
+    const contacts = pipeline !== "pm" && pipelineSource() === "contacts";
     return decorate({
       pipeline,
       mode: "demo",
-      stageNames: demoStageNames(pipeline),
-      deals: getDemoDeals(pipeline),
-      stageProperty: demoStageProperty(pipeline),
+      stageNames: contacts ? contactStageList(pipeline === "buyer" ? "Buyer" : "Seller") : demoStageNames(pipeline),
+      deals: contacts ? getDemoContacts(pipeline) : getDemoDeals(pipeline),
+      stageProperty: contacts ? "Funnel Stage" : demoStageProperty(pipeline),
       valueKind: pipeline === "pm" ? "fee" : "price",
       warnings: [],
       fetchedAt: new Date().toISOString(),
       checklistPersisted: true,
+      source: contacts ? "contacts" : "deals",
+      blankStageLabel: contacts ? "Unassigned" : undefined,
     });
   }
   return decorate(await loadLivePipeline(pipeline));
@@ -49,11 +56,28 @@ export async function moveDeal(pipeline: PipelineId, pageId: string, stage: stri
   const nextStage = stage.trim();
   if (!nextStage || nextStage.length > 120) throw new PipelineError("Choose a stage.");
   if (config.kind === "demo") {
-    moveDemoDeal(pipeline, pageId, nextStage);
+    if (pipeline !== "pm" && pipelineSource() === "contacts") moveDemoContact(pipeline, pageId, nextStage);
+    else moveDemoDeal(pipeline, pageId, nextStage);
     return loadPipeline(pipeline);
   }
   await moveLiveDeal(pipeline, pageId, nextStage);
   return loadPipeline(pipeline);
+}
+
+export async function assignContact(pageId: string, funnelType: FunnelTypeName): Promise<void> {
+  if (funnelType !== "Buyer" && funnelType !== "Seller") {
+    throw new PipelineError("Choose Buyer or Seller.");
+  }
+  const config = getConfig();
+  if (config.kind === "misconfigured") throw new PipelineError(config.message, 503);
+  if (pipelineSource() !== "contacts") {
+    throw new PipelineError("Sorting contacts is available when PIPELINE_SOURCE is contacts.");
+  }
+  if (config.kind === "demo") {
+    assignDemoContact(pageId, funnelType);
+    return;
+  }
+  await assignLiveContact(pageId, funnelType);
 }
 
 export async function saveChecklist(

@@ -57,7 +57,7 @@ export const PHASE_TEMPLATES: Record<PipelineId, PhaseTemplate[]> = {
       id: "lost",
       name: "Not moving",
       kind: "lost",
-      stageNames: ["Lost", "Dead", "On Hold", "Fell Through", "Cancelled", "Canceled", "Withdrawn"],
+      stageNames: ["Lost", "Lost / Paused", "Dead", "On Hold", "Fell Through", "Cancelled", "Canceled", "Withdrawn"],
     },
   ],
   seller: [
@@ -98,6 +98,7 @@ export const PHASE_TEMPLATES: Record<PipelineId, PhaseTemplate[]> = {
       stageNames: [
         "11. Offers Received",
         "12. Under Contract",
+        "12. Under Contract (Seller)",
         "13. Inspection / Negotiation",
         "14. Appraisal & Buyer Financing",
         "15. Clear to Close",
@@ -113,7 +114,7 @@ export const PHASE_TEMPLATES: Record<PipelineId, PhaseTemplate[]> = {
       id: "lost",
       name: "Not moving",
       kind: "lost",
-      stageNames: ["Lost", "Dead", "On Hold", "Fell Through", "Cancelled", "Canceled", "Withdrawn", "Expired"],
+      stageNames: ["Lost", "Dead", "On Hold", "Fell Through", "Cancelled", "Canceled", "Withdrawn", "Expired", "Withdrawn / Expired"],
     },
   ],
   pm: [

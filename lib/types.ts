@@ -39,6 +39,11 @@ export type RawDeal = {
   checklist?: ChecklistItem[] | null;
   portalToken?: string | null;
   bookedOn?: string | null;
+  phone?: string | null;
+  tier?: string | null;
+  nextFollowUp?: string | null;
+  leadStatus?: string | null;
+  unsorted?: boolean;
 };
 
 export type ViewCard = {
@@ -62,6 +67,10 @@ export type ViewCard = {
   needsAttention: boolean;
   checklistOverdue: number;
   nextChecklist: { label: string; dueLabel: string | null; overdue: boolean } | null;
+  phone: string | null;
+  tier: string | null;
+  followUpLabel: string | null;
+  contactLabel: string | null;
 };
 
 export type ViewStage = {
@@ -103,12 +112,15 @@ export type PipelineBundle = {
   fetchedAt: string;
   attentionDays?: number;
   checklistPersisted?: boolean;
+  source?: "contacts" | "deals";
+  blankStageLabel?: string;
 };
 
 export type PipelineView = PipelineBundle & {
   stats: PipelineStats;
   phases: ViewPhase[];
   cards: ViewCard[];
+  unsorted: ViewCard[];
 };
 
 export function isPipeline(value: unknown): value is PipelineId {

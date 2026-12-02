@@ -129,7 +129,8 @@ test("cross-site posts are rejected and login attempts are limited", () => {
 test("live mode requires a password and a database, demo mode does not", () => {
   assert.equal(getConfig({}).kind, "demo");
   assert.equal(getConfig({ NOTION_TOKEN: "ntn_test" }).kind, "misconfigured");
-  assert.equal(getConfig({ NOTION_TOKEN: "ntn_test", APP_PASSWORD: "pw" }).kind, "misconfigured");
+  assert.equal(getConfig({ NOTION_TOKEN: "ntn_test", APP_PASSWORD: "pw", PIPELINE_SOURCE: "deals" }).kind, "misconfigured");
+  assert.equal(getConfig({ NOTION_TOKEN: "ntn_test", APP_PASSWORD: "pw" }).kind, "live");
   const live = getConfig({
     NOTION_TOKEN: "ntn_test",
     APP_PASSWORD: "pw",

@@ -1,3 +1,5 @@
+import { contactsDataSourceId, pipelineSource } from "./contacts";
+
 export type AppConfig =
   | { kind: "misconfigured"; message: string }
   | { kind: "demo"; password: string; usingDefaultPassword: boolean }
@@ -7,6 +9,8 @@ export type AppConfig =
       token: string;
       dealId?: string;
       pmId?: string;
+      contactsId: string;
+      source: "contacts" | "deals";
       notionVersion: string;
     };
 
@@ -32,7 +36,8 @@ export function getConfig(env: Record<string, string | undefined> = process.env)
         "APP_PASSWORD is required when NOTION_TOKEN is set, so the client board is not left open on the internet.",
     };
   }
-  if (!dealId && !pmId) {
+  const source = pipelineSource(env);
+  if (source === "deals" && !dealId && !pmId) {
     return {
       kind: "misconfigured",
       message: "Set DEAL_DATASOURCE_ID and PM_DATASOURCE_ID. The Notion token is set, and there is no database to read.",
@@ -44,6 +49,8 @@ export function getConfig(env: Record<string, string | undefined> = process.env)
     token,
     dealId: dealId || undefined,
     pmId: pmId || undefined,
+    contactsId: contactsDataSourceId(env),
+    source,
     notionVersion: clean(env.NOTION_VERSION) || "2026-03-11",
   };
 }
@@ -66,6 +73,20 @@ export type DealPropertyNames = {
   portalToken: string;
   buyerTypes: string[];
   sellerTypes: string[];
+};
+
+export type ContactPropertyNames = {
+  funnelType: string;
+  funnelStage: string;
+  phone: string;
+  tier: string;
+  leadStatus: string;
+  lastContact: string;
+  daysSinceContact: string;
+  nextFollowUp: string;
+  checklist: string;
+  portalToken: string;
+  dealRelation: string;
 };
 
 export type PmPropertyNames = {
@@ -98,6 +119,22 @@ export function dealPropertyNames(env: Record<string, string | undefined> = proc
     portalToken: setting(env, "PORTAL_TOKEN_PROP", "Portal Token"),
     buyerTypes: listSetting(env, "BUYER_DEAL_TYPES", ["Buyer", "Dual / Both Sides"]),
     sellerTypes: listSetting(env, "SELLER_DEAL_TYPES", ["Seller (Listing)", "Dual / Both Sides"]),
+  };
+}
+
+export function contactPropertyNames(env: Record<string, string | undefined> = process.env): ContactPropertyNames {
+  return {
+    funnelType: setting(env, "FUNNEL_TYPE_PROP", "Funnel Type"),
+    funnelStage: setting(env, "FUNNEL_STAGE_PROP", "Funnel Stage"),
+    phone: setting(env, "PHONE_PROP", "Phone"),
+    tier: setting(env, "TIER_PROP", "Relationship Tier"),
+    leadStatus: setting(env, "LEAD_STATUS_PROP", "Lead Status"),
+    lastContact: setting(env, "LAST_CONTACT_PROP", "Last Contact"),
+    daysSinceContact: setting(env, "DAYS_SINCE_CONTACT_PROP", "Days Since Contact"),
+    nextFollowUp: setting(env, "NEXT_FOLLOW_UP_PROP", "Next Follow-up"),
+    checklist: setting(env, "CHECKLIST_PROP", "Closing Checklist"),
+    portalToken: setting(env, "PORTAL_TOKEN_PROP", "Portal Token"),
+    dealRelation: setting(env, "DEAL_RELATION_PROP", "Deal"),
   };
 }
 

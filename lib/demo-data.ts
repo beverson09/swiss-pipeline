@@ -1,4 +1,5 @@
 import { shiftDay, calendarDay } from "./calendar";
+import { formatPersonName } from "./contacts";
 import { DEMO_STAGES } from "./phases";
 import type { ChecklistItem, PipelineId, RawDeal } from "./types";
 
@@ -160,4 +161,117 @@ export function demoStageProperty(pipeline: PipelineId): string {
   if (pipeline === "buyer") return "Buyer Stage";
   if (pipeline === "seller") return "Seller Stage";
   return "Stage";
+}
+
+type ContactSeed = {
+  id: string;
+  title: string;
+  funnelType: "Buyer" | "Seller" | null;
+  stage: string;
+  days: number;
+  phone?: string;
+  tier?: string;
+  contactDays?: number;
+  followIn?: number;
+  property?: string;
+  value?: number | null;
+  gci?: number | null;
+  bookedIn?: number;
+  checklist?: ChecklistItem[];
+  nextStep?: string;
+};
+
+const CONTACTS: ContactSeed[] = [
+  { id: "c1", title: "Alvarez, Maria", funnelType: "Buyer", stage: "1. New Lead", days: 2, phone: "614-555-0101", tier: "A", contactDays: 2, followIn: 3, nextStep: "Intro call" },
+  { id: "c2", title: "Brooks, Tom", funnelType: "Buyer", stage: "2. Contacted", days: 25, phone: "614-555-0102", tier: "B", nextStep: "Re-engage" },
+  { id: "c3", title: "Chen, Lily", funnelType: "Buyer", stage: "7. Active Search", days: 27, phone: "614-555-0103", tier: "A", nextStep: "Refresh buy box" },
+  {
+    id: "c4",
+    title: "Haddad, Nora",
+    funnelType: "Buyer",
+    stage: "10. Inspection / Due Diligence",
+    days: 4,
+    phone: "614-555-0104",
+    tier: "A",
+    contactDays: 1,
+    property: "Linden duplex",
+    value: 235000,
+    gci: 5875,
+    nextStep: "Inspection response Friday",
+    checklist: [
+      { id: "inspection", due: "-1", done: false },
+      { id: "appraisal", due: "5", done: false },
+      { id: "financing", due: "12", done: false },
+      { id: "title", due: null, done: false },
+      { id: "walkthrough", due: "16", done: false },
+      { id: "closing", due: "18", done: false },
+    ],
+  },
+  { id: "c5", title: "Larsen, Erik", funnelType: "Buyer", stage: "13. Closed", days: 3, tier: "A", property: "Hilltop triplex", value: 330000, gci: 8250, bookedIn: 0 },
+  { id: "c6", title: "Patel, Priya", funnelType: "Buyer", stage: "", days: 4, phone: "614-555-0106", tier: "B", nextStep: "Pick a stage" },
+  { id: "c7", title: "Novak, Jordan", funnelType: null, stage: "", days: 3, phone: "614-555-0107", tier: "A" },
+  { id: "c8", title: "Ruiz, Elena", funnelType: null, stage: "", days: 12, phone: "614-555-0108", tier: "B" },
+  { id: "c9", title: "Price, Hannah", funnelType: "Seller", stage: "1. New Seller Lead", days: 3, phone: "614-555-0109", tier: "A", nextStep: "Call back" },
+  { id: "c10", title: "Fontaine, Claire", funnelType: "Seller", stage: "10b. Showings / Feedback", days: 23, phone: "614-555-0110", tier: "A", property: "Italian Village fourplex", value: 699000, nextStep: "Price review" },
+  {
+    id: "c11",
+    title: "Walsh, Henry",
+    funnelType: "Seller",
+    stage: "12. Under Contract (Seller)",
+    days: 5,
+    phone: "614-555-0111",
+    tier: "A",
+    property: "Reynoldsburg SFR",
+    value: 245000,
+    gci: 6125,
+    nextStep: "Appraisal ordered",
+    checklist: [
+      { id: "inspection", due: "-10", done: true },
+      { id: "appraisal", due: "2", done: false },
+      { id: "financing", due: "3", done: false },
+      { id: "title", due: "-2", done: true },
+      { id: "walkthrough", due: "18", done: false },
+      { id: "closing", due: "21", done: false },
+    ],
+  },
+  { id: "c12", title: "Moreno, Iris", funnelType: "Seller", stage: "16. Closed", days: 10, tier: "B", property: "Hilltop duplex", value: 215000, gci: 5375, bookedIn: -20 },
+  { id: "c13", title: "Dunn, Marcus", funnelType: "Seller", stage: "", days: 8, phone: "614-555-0113", tier: "B" },
+];
+
+export function sampleContacts(now = Date.now()): RawDeal[] {
+  return CONTACTS.map((seed) => ({
+    id: seed.id,
+    name: formatPersonName(seed.title),
+    stage: seed.stage,
+    value: seed.value ?? null,
+    gci: seed.gci ?? null,
+    probability: null,
+    detail: [seed.tier ? `Tier ${seed.tier}` : null, seed.property ?? null].filter(Boolean).join(" · "),
+    clients: formatPersonName(seed.title),
+    property: seed.property ?? null,
+    closingDate: null,
+    listDate: null,
+    nextStep: seed.nextStep ?? null,
+    dealType: seed.funnelType,
+    notionUrl: null,
+    editedAt: new Date(now - seed.days * 86_400_000).toISOString(),
+    lastContactAt: seed.contactDays === undefined ? null : new Date(now - seed.contactDays * 86_400_000).toISOString(),
+    phone: seed.phone ?? null,
+    tier: seed.tier ?? null,
+    nextFollowUp: seed.followIn === undefined ? null : isoDate(seed.followIn, now),
+    checklist: seed.checklist?.map((item) => ({
+      ...item,
+      due: item.due === null ? null : shiftDay(calendarDay(now), Number(item.due)),
+    })) ?? null,
+    portalToken: null,
+    bookedOn: seed.bookedIn === undefined ? null : isoDate(seed.bookedIn, now),
+    unsorted: seed.funnelType === null,
+  }));
+}
+
+export function contactsForTab(contacts: RawDeal[], pipeline: "buyer" | "seller"): RawDeal[] {
+  return contacts.filter((contact) => {
+    if (pipeline === "buyer") return contact.dealType === "Buyer" || contact.unsorted;
+    return contact.dealType === "Seller";
+  });
 }
