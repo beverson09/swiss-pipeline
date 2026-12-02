@@ -87,6 +87,8 @@ export type ContactPropertyNames = {
   checklist: string;
   portalToken: string;
   dealRelation: string;
+  contactType: string;
+  buyerOrSeller: string;
 };
 
 export type PmPropertyNames = {
@@ -126,15 +128,17 @@ export function contactPropertyNames(env: Record<string, string | undefined> = p
   return {
     funnelType: setting(env, "FUNNEL_TYPE_PROP", "Funnel Type"),
     funnelStage: setting(env, "FUNNEL_STAGE_PROP", "Funnel Stage"),
-    phone: setting(env, "PHONE_PROP", "Phone"),
+    phone: setting(env, "PHONE_PROP", "Mobile Phone"),
     tier: setting(env, "TIER_PROP", "Relationship Tier"),
     leadStatus: setting(env, "LEAD_STATUS_PROP", "Lead Status"),
-    lastContact: setting(env, "LAST_CONTACT_PROP", "Last Contact"),
+    lastContact: setting(env, "LAST_CONTACT_PROP", "Last Contact Date"),
     daysSinceContact: setting(env, "DAYS_SINCE_CONTACT_PROP", "Days Since Contact"),
-    nextFollowUp: setting(env, "NEXT_FOLLOW_UP_PROP", "Next Follow-up"),
+    nextFollowUp: setting(env, "NEXT_FOLLOW_UP_PROP", "Next Follow-Up Date"),
     checklist: setting(env, "CHECKLIST_PROP", "Closing Checklist"),
     portalToken: setting(env, "PORTAL_TOKEN_PROP", "Portal Token"),
-    dealRelation: setting(env, "DEAL_RELATION_PROP", "Deal"),
+    dealRelation: setting(env, "DEAL_RELATION_PROP", "Deals"),
+    contactType: setting(env, "CONTACT_TYPE_PROP", "Contact Type"),
+    buyerOrSeller: setting(env, "BUYER_OR_SELLER_PROP", "Buyer or Seller"),
   };
 }
 

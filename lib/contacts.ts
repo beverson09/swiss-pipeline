@@ -99,14 +99,61 @@ export function stagesForFunnel(options: string[], funnel: FunnelTypeName): stri
   return [...ordered, ...novel];
 }
 
+export const DEFAULT_EXCLUDED_CONTACT_TYPES = ["CPA", "Lender", "Contractor"];
+
 export function exclusionLists(env: Record<string, string | undefined> = process.env): {
   leadStatuses: string[];
   tiers: string[];
+  contactTypes: string[];
 } {
   return {
     leadStatuses: splitList(env.EXCLUDE_LEAD_STATUSES),
     tiers: splitList(env.EXCLUDE_RELATIONSHIP_TIERS),
+    contactTypes:
+      env.EXCLUDE_CONTACT_TYPES === undefined ? [...DEFAULT_EXCLUDED_CONTACT_TYPES] : splitList(env.EXCLUDE_CONTACT_TYPES),
   };
+}
+
+/** Investor Buyer, Buyer, Seller, or any type whose name contains "client". */
+export function isClientContactType(type: string): boolean {
+  const name = type.trim().toLowerCase();
+  if (!name) return false;
+  if (name.includes("client")) return true;
+  return name === "investor buyer" || name === "buyer" || name === "seller";
+}
+
+/**
+ * Hide a contact only when it has Contact Types and every one of them is excluded.
+ * A type is excluded when it is in EXCLUDE_CONTACT_TYPES or it is not client-like
+ * (Investor Buyer, Buyer, Seller, or a name containing "client").
+ * No Contact Type stays visible. One client-like type keeps the contact.
+ */
+export function hiddenByContactTypes(
+  types: string[] | null | undefined,
+  excluded: string[] = DEFAULT_EXCLUDED_CONTACT_TYPES,
+): boolean {
+  const present = (types ?? []).map((type) => type.trim()).filter(Boolean);
+  if (present.length === 0) return false;
+  return present.every((type) => {
+    if (isClientContactType(type)) return false;
+    const listed = excluded.some((item) => item.toLowerCase() === type.toLowerCase());
+    return listed || !isClientContactType(type);
+  });
+}
+
+/** Display hint only. Does not write Funnel Type. */
+export function inferSuggestedType(
+  contactTypes: string[] | null | undefined,
+  buyerOrSeller: string[] | null | undefined,
+): "Buyer" | "Seller" | null {
+  const has = (values: string[] | null | undefined, name: string) =>
+    (values ?? []).some((value) => value.trim().toLowerCase() === name);
+  const investor = has(contactTypes, "investor buyer");
+  const buyer = has(buyerOrSeller, "buyer");
+  const seller = has(buyerOrSeller, "seller");
+  if (seller && !buyer && !investor) return "Seller";
+  if (buyer || seller || investor) return "Buyer";
+  return null;
 }
 
 export function isExcludedContact(

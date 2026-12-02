@@ -44,6 +44,9 @@ export type RawDeal = {
   nextFollowUp?: string | null;
   leadStatus?: string | null;
   unsorted?: boolean;
+  contactTypes?: string[];
+  buyerOrSeller?: string[];
+  suggestedType?: "Buyer" | "Seller" | null;
 };
 
 export type ViewCard = {
@@ -71,6 +74,7 @@ export type ViewCard = {
   tier: string | null;
   followUpLabel: string | null;
   contactLabel: string | null;
+  suggestedType: "Buyer" | "Seller" | null;
 };
 
 export type ViewStage = {

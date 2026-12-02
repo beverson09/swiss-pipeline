@@ -348,6 +348,9 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
                   {view.unsorted.map((card) => (
                     <div key={card.id} className="min-w-[180px] shrink-0 rounded-xl bg-[#F4F0E6] p-3">
                       <p className="text-sm font-semibold">{card.name}</p>
+                      <p className="text-xs text-[#0B2545]/60">
+                        {card.suggestedType ? `Likely ${card.suggestedType.toLowerCase()}. Nothing is written until you choose.` : "No type yet."}
+                      </p>
                       {card.phone ? <p className="text-xs text-[#0B2545]/70">{card.phone}</p> : null}
                       <div className="mt-2 flex gap-2">
                         <Button type="button" size="sm" variant="gold" disabled={saving} onClick={() => void assign(card.id, "Buyer")}>

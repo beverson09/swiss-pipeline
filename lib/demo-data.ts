@@ -1,5 +1,5 @@
 import { shiftDay, calendarDay } from "./calendar";
-import { formatPersonName } from "./contacts";
+import { formatPersonName, hiddenByContactTypes, inferSuggestedType } from "./contacts";
 import { DEMO_STAGES } from "./phases";
 import type { ChecklistItem, PipelineId, RawDeal } from "./types";
 
@@ -179,6 +179,8 @@ type ContactSeed = {
   bookedIn?: number;
   checklist?: ChecklistItem[];
   nextStep?: string;
+  contactTypes?: string[];
+  buyerOrSeller?: string[];
 };
 
 const CONTACTS: ContactSeed[] = [
@@ -236,6 +238,9 @@ const CONTACTS: ContactSeed[] = [
   },
   { id: "c12", title: "Moreno, Iris", funnelType: "Seller", stage: "16. Closed", days: 10, tier: "B", property: "Hilltop duplex", value: 215000, gci: 5375, bookedIn: -20 },
   { id: "c13", title: "Dunn, Marcus", funnelType: "Seller", stage: "", days: 8, phone: "614-555-0113", tier: "B" },
+  { id: "c14", title: "Ng, Pat", funnelType: null, stage: "", days: 6, contactTypes: ["CPA"] },
+  { id: "c15", title: "Okoye, Imani", funnelType: null, stage: "", days: 2, phone: "614-555-0115", contactTypes: ["Investor Buyer"], buyerOrSeller: ["Buyer"] },
+  { id: "c16", title: "Shah, Lena", funnelType: null, stage: "", days: 9, contactTypes: ["CPA", "Investor Buyer"] },
 ];
 
 export function sampleContacts(now = Date.now()): RawDeal[] {
@@ -266,11 +271,15 @@ export function sampleContacts(now = Date.now()): RawDeal[] {
     portalToken: null,
     bookedOn: seed.bookedIn === undefined ? null : isoDate(seed.bookedIn, now),
     unsorted: seed.funnelType === null,
+    contactTypes: seed.contactTypes ?? [],
+    buyerOrSeller: seed.buyerOrSeller ?? [],
+    suggestedType: seed.funnelType === null ? inferSuggestedType(seed.contactTypes, seed.buyerOrSeller) : null,
   }));
 }
 
 export function contactsForTab(contacts: RawDeal[], pipeline: "buyer" | "seller"): RawDeal[] {
   return contacts.filter((contact) => {
+    if (hiddenByContactTypes(contact.contactTypes)) return false;
     if (pipeline === "buyer") return contact.dealType === "Buyer" || contact.unsorted;
     return contact.dealType === "Seller";
   });

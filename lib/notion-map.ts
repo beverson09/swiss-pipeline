@@ -64,6 +64,7 @@ export function stageWriteBody(
 
 export type NotionFilter =
   | { property: string; status: { equals: string } }
+  | { property: string; status: { is_empty: true } }
   | { property: string; select: { equals: string } }
   | { property: string; select: { is_empty: true } }
   | { property: string; multi_select: { contains: string } }
@@ -136,6 +137,22 @@ export function readText(prop: unknown): string {
   }
 }
 
+export function readMulti(prop: unknown): string[] {
+  if (!isRecord(prop)) return [];
+  if (prop.type === "multi_select" && Array.isArray(prop.multi_select)) {
+    return prop.multi_select
+      .map((item) => (isRecord(item) && typeof item.name === "string" ? item.name.trim() : ""))
+      .filter(Boolean);
+  }
+  if (prop.type === "select" && isRecord(prop.select) && typeof prop.select.name === "string" && prop.select.name.trim()) {
+    return [prop.select.name.trim()];
+  }
+  if (prop.type === "status" && isRecord(prop.status) && typeof prop.status.name === "string" && prop.status.name.trim()) {
+    return [prop.status.name.trim()];
+  }
+  return [];
+}
+
 export function readNumber(prop: unknown): number | null {
   if (!isRecord(prop)) return null;
   if (prop.type === "number") return typeof prop.number === "number" ? prop.number : null;
@@ -174,6 +191,16 @@ export function relationIds(prop: unknown): string[] {
     .filter(Boolean);
 }
 
+/** Next start_cursor, or undefined when the query is finished or the cursor repeats. */
+export function nextPageCursor(
+  payload: { has_more?: unknown; next_cursor?: unknown },
+  previous?: string,
+): string | undefined {
+  const next = payload.has_more === true && typeof payload.next_cursor === "string" ? payload.next_cursor : "";
+  if (!next || next === previous) return undefined;
+  return next;
+}
+
 export function normalizeDataSourceId(raw: string): string {
   let id = raw.trim().replace(/^collection:\/\//, "").replace(/[{}]/g, "");
   if (/^[0-9a-fA-F]{32}$/.test(id)) {
@@ -204,6 +231,8 @@ export type DealFields = {
   leadStatus?: NotionProperty;
   nextFollowUp?: NotionProperty;
   daysSinceContact?: NotionProperty;
+  contactType?: NotionProperty;
+  buyerOrSeller?: NotionProperty;
   extras?: NotionProperty[];
 };
 
@@ -257,6 +286,8 @@ export function parseDeal(
     leadStatus: fields.leadStatus ? readText(props[fields.leadStatus.name]) || null : null,
     nextFollowUp: fields.nextFollowUp ? readDate(props[fields.nextFollowUp.name]) : null,
     lastContactAt: contactMoment(fields, props),
+    contactTypes: fields.contactType ? readMulti(props[fields.contactType.name]) : [],
+    buyerOrSeller: fields.buyerOrSeller ? readMulti(props[fields.buyerOrSeller.name]) : [],
   };
 }
 

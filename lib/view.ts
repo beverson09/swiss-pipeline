@@ -170,6 +170,7 @@ function toCard(
     tier: deal.tier ?? null,
     followUpLabel: formatDate(deal.nextFollowUp ?? null),
     contactLabel: formatDate(deal.lastContactAt ?? null),
+    suggestedType: deal.suggestedType ?? null,
   };
 }
 

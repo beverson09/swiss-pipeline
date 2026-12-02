@@ -1,4 +1,4 @@
-import { contactStageList, firstOpenStage, type FunnelTypeName } from "./contacts";
+import { contactStageList, firstOpenStage, hiddenByContactTypes, type FunnelTypeName } from "./contacts";
 import { demoDeals, demoStageNames, sampleContacts } from "./demo-data";
 import { PipelineError } from "./errors";
 import { clearRuntimeState } from "./runtime-state";
@@ -41,7 +41,8 @@ export function getDemoDeals(pipeline: PipelineId): RawDeal[] {
 
 export function getDemoContacts(pipeline: "buyer" | "seller"): RawDeal[] {
   return store()
-    .contacts.filter((contact) => (pipeline === "buyer" ? contact.dealType === "Buyer" || contact.unsorted : contact.dealType === "Seller"))
+    .contacts.filter((contact) => !hiddenByContactTypes(contact.contactTypes))
+    .filter((contact) => (pipeline === "buyer" ? contact.dealType === "Buyer" || contact.unsorted : contact.dealType === "Seller"))
     .map(copyDeal);
 }
 

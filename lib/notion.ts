@@ -2,9 +2,12 @@ import { attentionThreshold } from "./attention";
 import { normalizeChecklist, serializeChecklist } from "./checklist";
 import {
   contactsDataSourceId,
+  contactStageList,
   exclusionLists,
   firstOpenStage,
   formatPersonName,
+  hiddenByContactTypes,
+  inferSuggestedType,
   isExcludedContact,
   pipelineSource,
   stagesForFunnel,
@@ -23,9 +26,11 @@ import { NotionError, PipelineError } from "./errors";
 import {
   anyOfFilter,
   collectRelationIds,
+  equalsFilter,
   findProperty,
   findTitle,
   isRecord,
+  nextPageCursor,
   normalizeDataSourceId,
   pageParentDataSourceId,
   pageTitle,
@@ -138,9 +143,8 @@ async function queryPages(
       throw new PipelineError("Notion returned a query the app could not read.", 502);
     }
     pages.push(...payload.results);
-    cursor =
-      payload.has_more === true && typeof payload.next_cursor === "string" ? payload.next_cursor : undefined;
-  } while (cursor && pages.length < 2000);
+    cursor = nextPageCursor(payload, cursor);
+  } while (cursor && pages.length < 10000);
 
   return pages;
 }
@@ -209,6 +213,8 @@ function fieldProps(fields: DealFields): Array<NotionProperty | undefined> {
     fields.leadStatus,
     fields.nextFollowUp,
     fields.daysSinceContact,
+    fields.contactType,
+    fields.buyerOrSeller,
     ...(fields.extras ?? []),
   ];
 }
@@ -238,21 +244,15 @@ async function loadContacts(pipeline: "buyer" | "seller"): Promise<PipelineBundl
   const dataSourceId = contactsDataSourceId();
   const names = contactPropertyNames();
   const schema = await getSchema(dataSourceId);
-  const funnelType = requireField(schema, names.funnelType, "Contacts need a Funnel Type select.");
-  const funnelStage = requireField(schema, names.funnelStage, "Contacts need a Funnel Stage select.");
-  if (funnelType.type !== "select" || funnelStage.type !== "select") {
-    throw new PipelineError("Funnel Type and Funnel Stage need to be select properties.");
-  }
-  const filter: NotionFilter =
-    pipeline === "buyer"
-      ? {
-          or: [
-            { property: funnelType.name, select: { equals: "Buyer" } },
-            { property: funnelType.name, select: { is_empty: true } },
-          ],
-        }
-      : { property: funnelType.name, select: { equals: "Seller" } };
-  const fields = contactFields(schema, names, funnelStage, funnelType);
+  const warnings: string[] = [];
+  const funnelType = findProperty(schema, names.funnelType);
+  const funnelStage = findProperty(schema, names.funnelStage);
+  if (!funnelType) warnings.push(`Contacts has no "${names.funnelType}" property, so every contact stays unsorted until it exists.`);
+  if (!funnelStage) warnings.push(`Contacts has no "${names.funnelStage}" property, so stages cannot be saved yet.`);
+  const stageProperty = funnelStage ?? { name: names.funnelStage, id: "missing-stage", type: "select", options: [] };
+  const typeProperty = funnelType ?? { name: names.funnelType, id: "missing-type", type: "select", options: [] };
+  const filter = contactTabFilter(typeProperty, pipeline);
+  const fields = contactFields(schema, names, stageProperty, typeProperty);
   let pages: unknown[];
   try {
     pages = await queryAll(dataSourceId, filter, propertyList(...fieldProps(fields)));
@@ -272,20 +272,23 @@ async function loadContacts(pipeline: "buyer" | "seller"): Promise<PipelineBundl
     if (relation && isRecord(page) && isRecord(page.properties)) {
       relationByDeal.set(deal.id, relationIds(page.properties[relation.name]));
     }
+    const unsorted = typeName === "";
     return [{
       ...deal,
       name: formatPersonName(deal.name),
       clients: formatPersonName(deal.clients ?? deal.name),
-      unsorted: typeName === "",
-      dealType: typeName === "" ? null : typeName.toLowerCase() === "seller" ? "Seller" : "Buyer",
+      unsorted,
+      dealType: unsorted ? null : typeName.toLowerCase() === "seller" ? "Seller" : "Buyer",
+      suggestedType: unsorted ? inferSuggestedType(deal.contactTypes, deal.buyerOrSeller) : null,
     }];
   });
   const excluded = exclusionLists();
   const before = deals.length;
-  deals = deals.filter((deal) => !isExcludedContact(deal.leadStatus, deal.tier, excluded));
-  const warnings: string[] = [];
+  deals = deals.filter(
+    (deal) => !isExcludedContact(deal.leadStatus, deal.tier, excluded) && !hiddenByContactTypes(deal.contactTypes, excluded.contactTypes),
+  );
   if (before !== deals.length) {
-    warnings.push(`${before - deals.length} contacts were hidden by EXCLUDE_LEAD_STATUSES or EXCLUDE_RELATIONSHIP_TIERS.`);
+    warnings.push(`${before - deals.length} contacts were hidden by the lead, tier, or contact-type filters.`);
   }
   if (relation) deals = await attachLinkedDeals(deals, relationByDeal);
   const checklistProperty = findProperty(schema, names.checklist);
@@ -295,11 +298,15 @@ async function loadContacts(pipeline: "buyer" | "seller"): Promise<PipelineBundl
       `No rich text "${names.checklist}" property on Contacts, so checklist edits stay in server memory until this host sleeps.`,
     );
   }
-  const stageNames = stagesForFunnel(
-    funnelStage.options.map((option) => option.name),
-    pipeline === "buyer" ? "Buyer" : "Seller",
-  );
-  const result = bundle(pipeline, "price", funnelStage.name, stageNames, deals, warnings, checklistPersisted);
+  const apiOptions = funnelStage?.options.map((option) => option.name) ?? [];
+  const stageNames =
+    apiOptions.length > 0
+      ? stagesForFunnel(apiOptions, pipeline === "buyer" ? "Buyer" : "Seller")
+      : contactStageList(pipeline === "buyer" ? "Buyer" : "Seller");
+  if (apiOptions.length === 0) {
+    warnings.push("Funnel Stage returned no options, so the columns are the built-in buyer or seller list.");
+  }
+  const result = bundle(pipeline, "price", stageProperty.name, stageNames, deals, warnings, checklistPersisted);
   return { ...result, source: "contacts", blankStageLabel: "Unassigned" };
 }
 
@@ -309,7 +316,8 @@ export async function assignLiveContact(pageId: string, funnelType: FunnelTypeNa
   const schema = await getSchema(dataSourceId);
   const typeProperty = requireField(schema, names.funnelType, "Contacts need a Funnel Type select.");
   const stageProperty = requireField(schema, names.funnelStage, "Contacts need a Funnel Stage select.");
-  const stage = firstOpenStage(stagesForFunnel(stageProperty.options.map((option) => option.name), funnelType));
+  const optionNames = stageProperty.options.map((option) => option.name);
+  const stage = firstOpenStage(optionNames.length > 0 ? stagesForFunnel(optionNames, funnelType) : contactStageList(funnelType));
   await notionFetch(`/pages/${encodeURIComponent(pageId)}`, {
     method: "PATCH",
     body: JSON.stringify({
@@ -377,7 +385,22 @@ function contactFields(
     nextFollowUp: optional(schema, names.nextFollowUp),
     checklist: optional(schema, names.checklist),
     portalToken: optional(schema, names.portalToken),
+    contactType: optional(schema, names.contactType),
+    buyerOrSeller: optional(schema, names.buyerOrSeller),
   };
+}
+
+function contactTabFilter(funnelType: NotionProperty, pipeline: "buyer" | "seller"): NotionFilter | null {
+  if (funnelType.id === "missing-type") return null;
+  if (funnelType.type !== "select" && funnelType.type !== "status") return null;
+  const buyer = equalsFilter(funnelType.name, funnelType.type, "Buyer");
+  const seller = equalsFilter(funnelType.name, funnelType.type, "Seller");
+  if (pipeline === "seller") return seller;
+  const empty: NotionFilter =
+    funnelType.type === "select"
+      ? { property: funnelType.name, select: { is_empty: true } }
+      : { property: funnelType.name, status: { is_empty: true } };
+  return { or: [buyer, empty] };
 }
 
 function dealRelationProperty(schema: NotionSchema, configured: string): NotionProperty | undefined {
