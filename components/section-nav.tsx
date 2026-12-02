@@ -1,6 +1,8 @@
-export function SectionNav({ current }: { current: "pipeline" | "goals" | "summary" }) {
-  const links: Array<{ href: string; id: "pipeline" | "goals" | "summary"; label: string }> = [
+export function SectionNav({ current }: { current: "pipeline" | "goals" | "summary" | "people" | "emails" }) {
+  const links: Array<{ href: string; id: "pipeline" | "goals" | "summary" | "people" | "emails"; label: string }> = [
     { href: "/", id: "pipeline", label: "Pipeline" },
+    { href: "/people", id: "people", label: "People" },
+    { href: "/emails", id: "emails", label: "Emails" },
     { href: "/goals", id: "goals", label: "Goals" },
     { href: "/summary", id: "summary", label: "This week" },
   ];

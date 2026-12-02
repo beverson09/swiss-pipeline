@@ -25,5 +25,9 @@ services:
         value: contacts
       - key: CONTACTS_DATASOURCE_ID
         value: "9d8e8a3a-1f72-4524-bd60-1485dd828463"
+      - key: TOUCHPOINTS_DATASOURCE_ID
+        value: "9e2e9db9-b60c-4357-a6d5-88e3c5269271"
+      - key: INTAKE_DATASOURCE_ID
+        value: "f482c7d8-b6bc-48ee-aa9a-2819e5a8414d"
       - key: NOTION_VERSION
         value: "2026-03-11"

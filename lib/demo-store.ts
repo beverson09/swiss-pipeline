@@ -1,4 +1,5 @@
 import { contactStageList, firstOpenStage, hiddenByContactTypes, type FunnelTypeName } from "./contacts";
+import { clearDemoCrm } from "./demo-crm-state";
 import { demoDeals, demoStageNames, sampleContacts } from "./demo-data";
 import { PipelineError } from "./errors";
 import { clearRuntimeState } from "./runtime-state";
@@ -99,9 +100,26 @@ export function findDemoByToken(token: string): { pipeline: PipelineId; deal: Ra
   return { pipeline: contact.dealType === "Seller" ? "seller" : "buyer", deal: copyDeal(contact) };
 }
 
+export function listAllDemoContacts(): RawDeal[] {
+  return store().contacts.map(copyDeal);
+}
+
+export function mutateDemoContact(id: string, update: (deal: RawDeal) => void): RawDeal {
+  const deal = store().contacts.find((item) => item.id === id);
+  if (!deal) throw new PipelineError("That contact is not in the sample book.", 404);
+  update(deal);
+  deal.editedAt = new Date().toISOString();
+  return copyDeal(deal);
+}
+
+export function insertDemoContact(deal: RawDeal): void {
+  store().contacts.unshift(deal);
+}
+
 export function resetDemoStore(): void {
   globalStore.__srgDemo = fresh();
   clearRuntimeState();
+  clearDemoCrm();
 }
 
 function findMutable(pipeline: PipelineId, id: string): RawDeal | undefined {

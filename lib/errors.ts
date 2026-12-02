@@ -10,12 +10,23 @@ export class PipelineError extends Error {
 
 export class NotionError extends Error {
   status: number;
+  code: string | null;
 
   constructor(status: number, body: string) {
     super(notionMessage(status, body));
     this.name = "NotionError";
     this.status = status;
+    this.code = codeFromBody(body);
   }
+}
+
+export const SHARE_DATABASE_MESSAGE = "Share this database with the Swiss-pipeline connection.";
+
+export function unsharedDatabase(error: unknown): PipelineError | null {
+  if (error instanceof NotionError && (error.code === "object_not_found" || error.status === 404)) {
+    return new PipelineError(SHARE_DATABASE_MESSAGE, 404);
+  }
+  return null;
 }
 
 function notionMessage(status: number, body: string): string {
@@ -34,6 +45,18 @@ function notionMessage(status: number, body: string): string {
   const parsed = messageFromBody(body);
   if (parsed) return parsed;
   return "Notion returned an unexpected error. The board was not changed.";
+}
+
+function codeFromBody(body: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (typeof parsed === "object" && parsed !== null && "code" in parsed && typeof parsed.code === "string") {
+      return parsed.code;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function messageFromBody(body: string): string | null {

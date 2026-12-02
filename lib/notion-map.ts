@@ -70,6 +70,7 @@ export type NotionFilter =
   | { property: string; multi_select: { contains: string } }
   | { property: string; rich_text: { equals: string } }
   | { property: string; title: { equals: string } }
+  | { property: string; relation: { contains: string } }
   | { or: NotionFilter[] };
 
 export function equalsFilter(propertyName: string, propertyType: string, value: string): NotionFilter {
@@ -151,6 +152,10 @@ export function readMulti(prop: unknown): string[] {
     return [prop.status.name.trim()];
   }
   return [];
+}
+
+export function readCheckbox(prop: unknown): boolean {
+  return isRecord(prop) && prop.type === "checkbox" && prop.checkbox === true;
 }
 
 export function readNumber(prop: unknown): number | null {

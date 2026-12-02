@@ -17,7 +17,10 @@ export type PublicDeal = {
   questionnairePlaceholder: boolean;
 };
 
-export function questionnaireLink(env: Record<string, string | undefined> = process.env): {
+export function questionnaireLink(
+  env: Record<string, string | undefined> = process.env,
+  token?: string | null,
+): {
   href: string;
   label: string;
   placeholder: boolean;
@@ -26,12 +29,15 @@ export function questionnaireLink(env: Record<string, string | undefined> = proc
   if (/^https?:\/\//i.test(raw)) {
     return { href: raw, label: "Open your questionnaire", placeholder: false };
   }
+  if (token && /^[A-Za-z0-9_-]{8,}$/.test(token)) {
+    return { href: `/intake/${token}`, label: "Open your questionnaire", placeholder: false };
+  }
   return { href: "#questionnaire", label: "Questionnaire", placeholder: true };
 }
 
 /** Client-facing fields only. Internal notes, money, and other people stay off this page. */
 export function publicDeal(deal: RawDeal, pipeline: PipelineId, env: Record<string, string | undefined> = process.env): PublicDeal {
-  const link = questionnaireLink(env);
+  const link = questionnaireLink(env, deal.portalToken);
   const steps = normalizeChecklist(deal.checklist)
     .filter((item) => !item.done)
     .map((item) => ({

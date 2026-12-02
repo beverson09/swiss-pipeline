@@ -67,7 +67,7 @@ function requireLive(): LiveConfig {
   return config;
 }
 
-async function notionFetch(path: string, init?: RequestInit): Promise<unknown> {
+export async function notionFetch(path: string, init?: RequestInit): Promise<unknown> {
   const config = requireLive();
   let response: Response;
   try {
@@ -94,7 +94,7 @@ async function notionFetch(path: string, init?: RequestInit): Promise<unknown> {
   return response.json() as Promise<unknown>;
 }
 
-async function getSchema(dataSourceId: string): Promise<NotionSchema> {
+export async function getSchema(dataSourceId: string): Promise<NotionSchema> {
   const id = normalizeDataSourceId(dataSourceId);
   const cached = schemaCache.get(id);
   if (cached && Date.now() - cached.at < SCHEMA_TTL) return cached.schema;
@@ -104,7 +104,7 @@ async function getSchema(dataSourceId: string): Promise<NotionSchema> {
   return schema;
 }
 
-async function queryAll(
+export async function queryAll(
   dataSourceId: string,
   filter: NotionFilter | null,
   propertyNames: string[],

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AttentionPanel } from "@/components/attention-panel";
+import { ContactPanel } from "@/components/contact-panel";
 import { ChecklistEditor } from "@/components/checklist-editor";
 import { FunnelChart } from "@/components/funnel-chart";
 import { KanbanBoard } from "@/components/kanban-board";
@@ -38,6 +39,7 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [recordId, setRecordId] = useState<string | null>(null);
   const [note, setNote] = useState<string>();
 
   const loadPipeline = useCallback(async (pipeline: PipelineId) => {
@@ -71,7 +73,10 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
           const requested = params.get("tab");
           if (requested === "buyer" || requested === "seller" || requested === "pm") setTab(requested);
           const deal = params.get("deal");
-          if (deal) setSelectedId(deal);
+          if (deal) {
+            setSelectedId(deal);
+            setRecordId(deal);
+          }
           setLoading(true);
           setSession({ state: "ready", mode: payload.mode });
           return;
@@ -378,7 +383,10 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
               selectedId={selectedId}
               saving={saving}
               blankLabel={view.blankStageLabel ?? "No stage yet"}
-              onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
+              onSelect={(id) => {
+                setSelectedId(id);
+                setRecordId(id);
+              }}
               onMove={(id, stage) => void move(id, stage)}
             />
             <div className="flex flex-col gap-3 text-xs text-[#0B2545]/60 sm:flex-row sm:items-center sm:justify-between">
@@ -422,7 +430,7 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
       </main>
 
       {selected && view ? (
-        <div className="fixed inset-x-0 bottom-0 z-30 max-h-[70vh] overflow-y-auto border-t-4 border-[#C9A227] bg-[#0B2545] px-4 py-3 text-white">
+        <div className="fixed inset-x-0 bottom-0 z-50 max-h-[40vh] overflow-y-auto border-t-4 border-[#C9A227] bg-[#0B2545] px-4 py-3 text-white">
           {tab !== "pm" && selectedDeal ? (
             <div className="mx-auto mb-3 max-w-[1400px]">
               <ChecklistEditor
@@ -510,13 +518,14 @@ export function PipelineApp({ hasLogo }: { hasLogo: boolean }) {
                   Open in Notion
                 </a>
               ) : null}
-              <Button type="button" variant="header" size="sm" onClick={() => setSelectedId(null)}>
+              <Button type="button" variant="header" size="sm" onClick={() => { setSelectedId(null); setRecordId(null); }}>
                 Cancel
               </Button>
             </div>
           </form>
         </div>
       ) : null}
+      {recordId ? <ContactPanel id={recordId} onClose={() => setRecordId(null)} /> : null}
     </div>
   );
 }

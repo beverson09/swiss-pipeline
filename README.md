@@ -44,6 +44,14 @@ Checklist and portal tokens use rich text properties named Closing Checklist and
 
 Each tab lists open people with no edit or contact for `ATTENTION_DAYS` (default 14), most neglected first. Goals and This week stay inside the app and do not send email.
 
+People is the contact book: search, tier, lead status, and follow-ups, plus birthdays and anniversaries in the next 30 days. Open any card or row for the record. Edits save only the fields you changed. Log a touch to add a Touchpoints row and update Last Contact Date and Next Follow-Up Date. Copy a buyer or seller intake link from the record. The public form is `/intake/<portal token>`.
+
+Emails lists suggested notes. Copy one or open it in Gmail. The app does not send mail. Contacts with Do Not Email checked, or with no email, are skipped. `GET /api/email-queue` uses the same sign-in, or `Authorization: Bearer` when `EMAIL_QUEUE_TOKEN` is set.
+
+This week can show the next 14 days from `GOOGLE_CALENDAR_ICS_URL`. Leave it blank and the page explains where to copy the secret iCal address. The address is never written to the log.
+
+If Touchpoints or Client Intake & Screening is not shared with the integration, that part says to share the database with the Swiss-pipeline connection. A missing contact property stays blank and is called out, and the rest of the record still opens.
+
 Phase groups live in `lib/phases.ts`. A stage Notion adds later shows up on its own, in the nearest phase, without a code change. Rename a group in that file when you want a different funnel.
 
 ## Environment variables
